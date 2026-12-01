@@ -1,6 +1,6 @@
 // 즐겨찾기 거래 템플릿과 즐겨찾기 자동 추천 기록.
 
-import { withTransaction } from './common';
+import { dbRowsToObjects, reinsert, withTransaction } from './common';
 
 // ── 즐겨찾기 템플릿 ───────────────────────────────────────────────
 
@@ -39,6 +39,7 @@ export function addFavorite(db, data) {
       maxSort + 1, 0, null,
     ]
   );
+  return db.exec('SELECT last_insert_rowid()')[0].values[0][0];
 }
 
 export function updateFavorite(db, id, data) {
@@ -53,6 +54,19 @@ export function updateFavorite(db, id, data) {
 
 export function deleteFavorite(db, id) {
   db.run('DELETE FROM favorite_transactions WHERE id = ?', [id]);
+}
+
+/** 즐겨찾기를 지우고 되살릴 행을 돌려준다(없으면 null) — AI 명령의 되돌리기 (I-068) */
+export function deleteFavoriteForUndo(db, id) {
+  const row = dbRowsToObjects(db.exec('SELECT * FROM favorite_transactions WHERE id = ?', [id]))[0];
+  if (!row) return null;
+  deleteFavorite(db, id);
+  return row;
+}
+
+/** 지운 즐겨찾기를 새 번호로 되살린다(순서·쓴 횟수 그대로) — 새 번호 */
+export function restoreFavorite(db, row) {
+  return reinsert(db, 'favorite_transactions', row);
 }
 
 export function recordFavoriteUse(db, id) {

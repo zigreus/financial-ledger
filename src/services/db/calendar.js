@@ -1,6 +1,6 @@
 // 캘린더 일정 — 일정, 일정의 국가·환율, 일정 유형.
 
-import { withTransaction } from './common';
+import { reinsert, tableExists, withTransaction } from './common';
 import { deleteTripSplitData } from './tripSplit';
 
 // ── 캘린더 이벤트 ──────────────────────────────────────────────────
@@ -153,11 +153,50 @@ export function deleteCalendarEvent(db, id) {
   });
 }
 
+/**
+ * 일정을 지우고 되살릴 기록을 돌려준다 — AI 명령의 되돌리기 (I-068). 없으면 null.
+ * 환전·정산 기록이나 여행 정산이 있는 일정은 되살릴 수 없어 오류 — 캘린더에서 지운다.
+ * 기록: 일정 행, 국가·환율 행, 일정 연결이 풀린 거래 번호
+ */
+export function deleteCalendarEventForUndo(db, id) {
+  const ev = db.exec('SELECT * FROM calendar_events WHERE id = ?', [id]);
+  if (!ev.length) return null;
+  const counts = getCalendarEventLinkCounts(db, id);
+  if (counts.flowCount || counts.splitPeople || counts.splitPayments || counts.splitTxSettings) {
+    throw new Error('환전·정산 기록이 있는 일정은 캘린더에서 지워 주세요');
+  }
+  const toObj = (res) => (res.length ? res[0].values.map(v => Object.fromEntries(res[0].columns.map((c, i) => [c, v[i]]))) : []);
+  const row = toObj(ev)[0];
+  const countries = toObj(db.exec('SELECT * FROM event_countries WHERE event_id = ? ORDER BY sort_order, id', [id]));
+  const txIds = (db.exec('SELECT id FROM transactions WHERE event_id = ?', [id])[0]?.values || []).map(([txId]) => txId);
+  // 반복 일정에서 지운 날도 (그 표가 있으면)
+  const skips = tableExists(db, 'calendar_event_skips')
+    ? (db.exec('SELECT date FROM calendar_event_skips WHERE event_id = ?', [id])[0]?.values || []).map(([date]) => date) : [];
+  deleteCalendarEvent(db, id);
+  return { row, countries, txIds, skips };
+}
+
+/**
+ * 지운 일정을 새 번호로 되살린다 — 국가·환율도, 그 일정에서 풀린 거래 중 아직 일정이 없는 것은 다시 잇는다. 새 번호
+ */
+export function restoreDeletedCalendarEvent(db, undo) {
+  if (!undo?.row) return null;
+  return withTransaction(db, () => {
+    // 행을 통째로 다시 넣는다 — 일정 칸이 늘어도(반복 등) 지울 때의 값이 그대로 돌아오게
+    const newId = reinsert(db, 'calendar_events', undo.row);
+    undo.countries.forEach(c => addEventCountry(db, newId, c.country, c.currency, c.exchange_rate));
+    undo.txIds.forEach(txId => db.run('UPDATE transactions SET event_id = ? WHERE id = ? AND event_id IS NULL', [newId, txId]));
+    (undo.skips || []).forEach(date => db.run('INSERT OR IGNORE INTO calendar_event_skips (event_id, date) VALUES (?, ?)', [newId, date]));
+    return newId;
+  });
+}
+
 export function addEventCountry(db, eventId, country, currency, exchangeRate = 0) {
   const maxSort = db.exec('SELECT COALESCE(MAX(sort_order), -1) FROM event_countries WHERE event_id = ?', [eventId]);
   const nextSort = (maxSort[0]?.values[0][0] ?? -1) + 1;
   db.run('INSERT INTO event_countries (event_id, country, currency, exchange_rate, sort_order) VALUES (?, ?, ?, ?, ?)',
     [eventId, country, currency, Number(exchangeRate) || 0, nextSort]);
+  return db.exec('SELECT last_insert_rowid()')[0].values[0][0];
 }
 
 export function updateEventCountry(db, id, country, currency, exchangeRate = 0) {
@@ -193,6 +232,7 @@ export function addCalendarEventType(db, { label, color }) {
     'INSERT INTO calendar_event_types (value, label, color, sort_order, is_system, is_trip_type) VALUES (?, ?, ?, ?, 0, 0)',
     [value, label.trim(), color || '#9CA3AF', nextSort]
   );
+  return db.exec('SELECT last_insert_rowid()')[0].values[0][0];
 }
 
 export function updateCalendarEventType(db, id, { label, color }) {

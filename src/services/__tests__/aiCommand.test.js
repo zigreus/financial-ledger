@@ -418,7 +418,8 @@ describe('일정 만들기 (I-067)', () => {
   test('일정·캘린더·달력 말은 명령으로 읽고, 지시문에 일정 유형 키가 들어간다', () => {
     ['다음 주 토요일 민수 결혼식 일정 추가해 줘', '캘린더에 12월 24일 크리스마스 넣어 줘', '달력에 이사 날짜 적어 줘']
       .forEach(t => expect(looksLikeCommand(t)).toBe(true));
-    expect(buildCommandPrompt(makeDb(), '일정 추가', TODAY)).toContain('[일정 유형 키] trip(여행), occasion(경조사), general(일상)');
+    const p = buildCommandPrompt(makeDb(), '일정 추가', TODAY);
+    expect(p).toMatch(/\[일정 유형 키\] trip\(여행\), occasion\(경조사\).*general\(일상\)/);
   });
 
   test('바로 만들고(날짜에 요일을 보인다), 되돌리면 지운다', () => {
@@ -438,7 +439,7 @@ describe('일정 만들기 (I-067)', () => {
     const db = makeDb();
     const trip = planAction(db, E('오사카 여행', '2026-12-24', '2026-12-27', 'trip'), TODAY);
     expect(trip.title).toBe('일정 만들기 — 오사카 여행 12/24(목) ~ 12/27(일)');
-    expect(trip.lines).toEqual(['12/24(목) ~ 12/27(일) · 여행', '나라·환율은 캘린더에서 이 일정을 열어 더할 수 있어요']);
+    expect(trip.lines).toEqual(['12/24(목) ~ 12/27(일) · 여행', '나라·환율은 함께 말하거나 캘린더에서 이 일정을 열어 더할 수 있어요']);
     const odd = planAction(db, E('대청소', '2027-01-02', '2027-01-02', '청소'), TODAY);
     expect(odd.data.row).toEqual({ title: '대청소', date_from: '2027-01-02', date_to: '', event_type: 'general' });
     expect(odd.title).toBe('일정 만들기 — 대청소 2027-01-02(토)');
@@ -484,7 +485,7 @@ describe('일정 만들기 (I-067)', () => {
   test('되돌리기 전에 거래를 붙였거나 고친 일정은 지우지 않는다', () => {
     const db = makeDb();
     const { records } = runPlan(db, [planAction(db, E('돌잔치', '2026-11-28'), TODAY), planAction(db, E('송년회', '2026-12-20'), TODAY)]);
-    const [party, yearEnd] = records;
+    const [party, yearEnd] = records.map(r => r.rec);
     tx(db, { event_id: party.id });
     updateCalendarEvent(db, yearEnd.id, { title: '송년 모임', date_from: '2026-12-20', date_to: '', event_type: 'occasion' });
     expect(undoPlan(db, records)).toEqual({ undone: 0, kept: 2 });

@@ -1,5 +1,7 @@
 // 결제수단 할인 — 결제수단별 기본 할인율과 할인 규칙(조회·추가·삭제·계산).
 
+import { dbRowsToObjects, reinsert, withTransaction } from './common';
+
 export function getPaymentMethodDiscountRates(db) {
   const result = db.exec('SELECT name, discount_rate FROM payment_methods');
   if (!result.length) return {};
@@ -33,10 +35,25 @@ export function addDiscountRule(db, rule) {
     `INSERT INTO payment_method_discount_rules (payment_method_name, budget_category, sub_category, detail_keyword, rule_type, value, min_amount, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [rule.payment_method_name, rule.budget_category || '', rule.sub_category || '', rule.detail_keyword || '', rule.rule_type, rule.value, rule.min_amount || 0, rule.note || '']
   );
+  return db.exec('SELECT last_insert_rowid()')[0].values[0][0];
 }
 
 export function deleteDiscountRule(db, id) {
   db.run('DELETE FROM payment_method_discount_rules WHERE id = ?', [id]);
+}
+
+/** 할인 규칙 여럿을 지우고 되살릴 행들을 돌려준다 — AI 명령의 되돌리기 (I-068) */
+export function deleteDiscountRulesForUndo(db, ids) {
+  return withTransaction(db, () => ids.map((id) => {
+    const row = dbRowsToObjects(db.exec('SELECT * FROM payment_method_discount_rules WHERE id = ?', [id]))[0];
+    if (row) deleteDiscountRule(db, id);
+    return row;
+  }).filter(Boolean));
+}
+
+/** 지운 할인 규칙들을 새 번호로 되살린다 — 새 번호들 */
+export function restoreDiscountRules(db, rows) {
+  return withTransaction(db, () => rows.map(row => reinsert(db, 'payment_method_discount_rules', row)));
 }
 
 /**

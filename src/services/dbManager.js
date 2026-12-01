@@ -21,4 +21,5 @@ export * from './db/subscriptions';
 export * from './db/monthlyReport';
 export * from './db/taxSummary';
 export * from './db/tripSplit';
+export * from './db/listUndo';
 export { withTransaction, hasForeignAmount } from './db/common';

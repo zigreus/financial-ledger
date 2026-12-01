@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-102, I-068
+다음 번호: B-102, I-070
 
 ## 요약표
 
@@ -184,6 +184,7 @@
 | I-065 | ✅ | - | AI 입력 | 카드 이용내역 사진에서 이미 넣었지만 금액·날짜를 조금 다르게 적은 결제를 몰라 또 넣게 됨 — 그 기록을 사진대로 고치게 권하기 |
 | I-066 | ✅ | - | AI 입력 | AI 입력이 한 건만 읽으면 '이대로 채우기'(입력 창 열기)뿐이라, 맞게 읽은 거래도 입력 창에서 한 번 더 저장해야 함 |
 | I-067 | ✅ | - | AI 입력 | AI 입력에 쓴 돈의 일정(여행·경조사 등)을 고를 수 없고, 일정도 말로 만들 수 없어 캘린더에서 따로 넣어야 함 |
+| I-068 | ✅ | - | AI 입력 | AI로 바꿀 수 있는 것이 거래·정기지출·목표·예산·선택 기능·화면 설정·목록 더하기·일정 만들기뿐이라, 이름 바꾸기·숨기기, 일정 고치기, 계좌, 할인, 즐겨찾기, 가계부 설정은 화면에서 해야 함 |
 
 
 ## 상세
@@ -1645,3 +1646,12 @@
 - 원인: AI에게 외화 통화가 있는 여행 일정만 보내 거래의 일정은 통화로만 정했고, 결과 화면에 일정 칸이 없었으며, AI 명령의 할 일에 일정 만들기가 없었다.
 - 해결: 말로 입력은 오늘 앞 90일~뒤 60일·날짜 미정 일정(숨긴 것 빼고 20개)을 번호와 함께 보내 사용자가 말한 일정에서 쓴 건만 그 번호를 받고(보낸 목록 안에서만, 원화에 붙이고 외화는 그 통화의 여행 일정 — 말한 일정이 그 통화의 여행이면 그것, 여행 유형이면 여행 카테고리 안에서 하되 일정을 풀면 그 전 분류로, 바로 넣지 않고 확인, 그사이 지워진 일정은 넣지 않음), 말로 입력·사진·카드 문자의 결과 화면(한 건·목록)에 입력 창과 같은 일정 고르기 칸을 두며(덧붙여 다시 정리해도 고른 일정을 이어받고, '일정 없음'을 고르면 입력 창의 일정도 품), AI 명령에 일정 만들기(event_add — 이름·시작일·끝나는 날·유형, 날짜는 캘린더와 같은 규칙으로 검사, 같은 이름·날짜면 막고 이름만 같으면 확인받음, 일정에서 쓴 돈은 일정을 만들지 않게 지시, 바로 하고 알림에 요일과 함께 보이며 되돌리기는 손대지 않은 일정만 지움)를 더했다. 개인정보처리방침에 보내는 범위를 더했다.
 - 파일: src/services/textEntry.js(eventChoices·event_id), receiptAssistant.js(isTripEvent·canPickEvent·eventPatch), aiCommand.js(event_add), quickEntry.js(EVENT_REASON), src/components/AIEntry/SuggestionCard.js(EventSelect·pickableEvents), SuggestionItem.js, TextPanel.js, TextFollowUp.js, ReceiptPanel.js, SmsPanel.js, AIEntry.js, src/components/common/eventLabel.js(새 — 입력 창과 같은 순서·표기), TransactionForm.js(applyReceipt)·BasicFields.js, src/services/db/calendar.js(calendarEventExists), public/privacy.html, 테스트(textEntry·aiCommand·quickEntry·TextFollowUp·txform·EventPicker(새), App.onboarding — 고정 날짜를 오늘로)
+
+### I-068 AI로 바꿀 수 있는 것이 거래·정기지출·목표·예산·선택 기능·화면 설정·목록 더하기·일정 만들기뿐이라, 이름 바꾸기·숨기기, 일정 고치기, 계좌, 할인, 즐겨찾기, 가계부 설정은 화면에서 해야 함
+- 상태: ✅ 해결 (2026-12-01)
+- 심각도: -
+- 영역: AI 입력
+- 문제: AI 명령은 거래·정기지출·목표·예산·선택 기능·화면 설정·목록 더하기·일정 만들기만 해서, 그 밖의 설정과 고치기는 화면을 찾아 들어가야 했다(사용자 요청: AI로 가능한 모든 것을 설정하고 고칠 수 있게).
+- 원인: AI 명령의 할 일 종류가 정해진 몇 가지뿐이었고, AI에게 일정·계좌·즐겨찾기·가계부 설정 목록을 보내지 않아 무엇을 고를지 몰랐다.
+- 해결: 할 일 모듈(aiCommandLists·Calendar·Accounts·Settings, 할 일마다 계획·실행·되돌리기)로 목록 이름 바꾸기(참조 함께)·숨기기·지우기(쓰는 곳이 없을 때만, 되살릴 때 순서·분류 그대로), 일정 유형 더하기, 연말정산 분류, 즐겨찾기 만들기·지우기, 할인 규칙 더하기·지우기, 일정 고치기·지우기(거래 연결·나라·환율·반복의 지운 날까지 되살림)·나라와 환율, 일정 만들며 나라·환율, 거래를 일정에 넣기·빼기·할인 정하기, 그 일정의 거래 찾기, 계좌 만들기·고치기(지금 잔액은 오늘 내역을 빼 기준 잔액으로, 위험 금액·기본 계좌·월 수지 수입), 계좌 입출금 기록, 고정 입출금 만들기(바로 예정 내역)·고치기·지우기, 가계부 설정(여행 자동 카테고리·목표 표시·달력 버튼·금액 단위·빈 날짜), 구독 표시, 이 기기 사용자·열 때 가리기를 더했다. 이름·쓰임을 바꾸거나 지우는 것은 확인받고, 나머지는 바로 하고 알림의 되돌리기로 — 그사이 바뀐 것은 실행·되돌리기에서 건드리지 않는다. AI에게는 일정 목록·계좌와 고정 입출금 이름·즐겨찾기 이름·설정 값을 더 보내고(잔액·금액은 보내지 않음) 개인정보처리방침에 적었다. 결제수단 이름 바꾸기·순서·여행 정산·가져오기·백업·공유·AI 키는 화면에서 한다. 같은 요청의 이름 바꾸기는 다른 단계 뒤에 실행하고, 빈 값은 지우기로 읽지 않으며, 일정의 시작일만 말하면 기간을 지켜 옮기고, 잔액을 바꾸는 계좌 고치기와 지우기는 확인받고, 계좌이체는 명령으로 보지 않는다.
+- 파일: src/services/aiCommand.js, aiCommandShared.js·aiCommandLists.js·aiCommandCalendar.js·aiCommandAccounts.js·aiCommandSettings.js(새), src/services/db/listUndo.js(새), db/calendar.js(deleteCalendarEventForUndo·restoreDeletedCalendarEvent), db/accounts.js(registerRecurringItemNow·removeNewRecurringItem·reactivateRecurringItem·deleteNewAccount), db/favorites.js·db/discounts.js(되돌리기), dbManager.js, textEntry.js(eventChoices 범위·반복 일정), src/components/AIEntry/AIEntry.js, public/privacy.html, AGENTS.md, 테스트(aiCommandMore(새)·aiCommand)

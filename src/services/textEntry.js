@@ -97,35 +97,40 @@ const spanOf = (ev) => {
 
 /**
  * 말로 입력에서 AI가 고를 수 있는 일정 — 숨기지 않은 일정 중 오늘 앞 90일~뒤 60일과 겹치거나 날짜 미정인 것을
- * 오늘과 가까운 순으로 20개까지 (날짜 미정은 뒤). 지시문에 보이고, AI가 고른 번호는 이 안에서만 받는다
+ * 오늘과 가까운 순으로 20개까지 (날짜 미정은 뒤). 지시문에 보이고, AI가 고른 번호는 이 안에서만 받는다.
+ * AI 명령은 일정을 고치고 지우려고 더 넓게 본다(pastDays·aheadDays·limit, I-068)
  */
-export function eventChoices(db, today = todayStr()) {
-  const lo = addDays(today, -EVENT_PAST_DAYS);
-  const hi = addDays(today, EVENT_AHEAD_DAYS);
+export function eventChoices(db, today = todayStr(), { pastDays = EVENT_PAST_DAYS, aheadDays = EVENT_AHEAD_DAYS, limit = EVENT_LIMIT } = {}) {
+  const lo = addDays(today, -pastDays);
+  const hi = addDays(today, aheadDays);
+  // 반복 일정은 시작일이 오래전이어도 지금도 이어진다 — 시작한 일정이면 가까운 것으로 본다(끝나는 날은 반복 규칙에 있다)
+  const repeating = ev => !!String(ev.repeat_rule || '').trim();
   const gap = (ev) => {
     if (!ev.date_from) return Infinity;
     const [a, b] = spanOf(ev);
     if (today < a) return daysApart(today, a);
+    if (repeating(ev)) return 1;
     return today > b ? daysApart(b, today) : 0;
   };
   return getCalendarEvents(db)
     .filter((ev) => {
       if (!ev.date_from) return true;
       const [a, b] = spanOf(ev);
-      return a <= hi && b >= lo;
+      return a <= hi && (b >= lo || repeating(ev));
     })
     .map((ev, i) => ({ ev, i, gap: gap(ev) }))
     .sort((x, y) => (x.gap - y.gap) || (x.gap === Infinity ? x.i - y.i : 0) || (y.ev.id - x.ev.id))
-    .slice(0, EVENT_LIMIT)
+    .slice(0, limit)
     .map(x => x.ev);
 }
 
 /** 지시문의 일정 목록 줄 — '12: 제주 여행 (2026-11-05~2026-11-09, 여행)' */
-function eventLines(db, events) {
+export function eventLines(db, events) {
   const labels = new Map(getCalendarEventTypes(db).map(t => [t.value, t.label]));
   return events.map((ev) => {
     const [a, b] = ev.date_from ? spanOf(ev) : ['', ''];
-    const when = !a ? '날짜 미정' : a === b ? a : `${a}~${b}`;
+    const repeating = !!String(ev.repeat_rule || '').trim();
+    const when = !a ? '날짜 미정' : repeating ? `${a}부터 반복` : a === b ? a : `${a}~${b}`;
     const type = labels.get(ev.event_type);
     return `${ev.id}: ${String(ev.title).slice(0, EVENT_TITLE_MAX)} (${when}${type ? `, ${type}` : ''})`;
   });

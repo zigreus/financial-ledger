@@ -97,6 +97,24 @@ export function deleteAccount(db, id) {
   });
 }
 
+/**
+ * 방금 만든 계좌를 되돌린다 — 내역·고정항목이 없을 때만 행을 지운다(있으면 false). 기본 계좌였으면 앞의 기본 계좌(prevDefaultId)를 되살린다
+ */
+export function deleteNewAccount(db, id, prevDefaultId = null) {
+  const used = db.exec(
+    `SELECT 1 FROM account_transactions WHERE account_id = ? UNION SELECT 1 FROM account_recurring_items WHERE account_id = ?
+     UNION SELECT 1 FROM event_cash_flows WHERE account_id = ?`,
+    [id, id, id],
+  );
+  if (used.length) return false;
+  withTransaction(db, () => {
+    const wasDefault = !!getAccount(db, id)?.is_default;
+    db.run('DELETE FROM accounts WHERE id = ?', [id]);
+    if (wasDefault && prevDefaultId && getAccount(db, prevDefaultId)?.is_active) setDefaultAccount(db, prevDefaultId);
+  });
+  return true;
+}
+
 export function reorderAccounts(db, orderedIds) {
   orderedIds.forEach((id, i) => {
     db.run('UPDATE accounts SET sort_order = ? WHERE id = ?', [i, id]);
@@ -130,6 +148,38 @@ export function addRecurringItem(db, data) {
      data.auto_payment_method || '', data.auto_register !== false ? 1 : 0,
      data.register_months_ahead || 2, data.note || '', nextSort]
   );
+  return db.exec('SELECT last_insert_rowid()')[0].values[0][0];
+}
+
+/** 고정항목 하나를 지금 자동등록한다 — 계좌 화면이 저장 뒤 자동등록을 돌리는 것과 같게(AI 명령, I-068). 만든 건수 */
+export function registerRecurringItemNow(db, id, now = new Date()) {
+  const item = dbRowsToObjects(db.exec('SELECT * FROM account_recurring_items WHERE id = ? AND is_active = 1', [id]))[0];
+  const account = item && getAccount(db, item.account_id);
+  if (!item || !account || !account.is_active || !item.auto_register) return 0;
+  return withTransaction(db, () => registerAccountItem(db, account, item, now));
+}
+
+/**
+ * 방금 만든 고정항목을 되돌린다 — 그 항목이 자동등록한 내역(고치지 않은 것)과 항목을 지운다.
+ * 사용자가 고친 내역이 있으면 지우지 않고 false
+ */
+export function removeNewRecurringItem(db, id) {
+  const modified = db.exec('SELECT 1 FROM account_transactions WHERE recurring_item_id = ? AND (is_modified = 1 OR is_auto_generated = 0)', [id]);
+  if (modified.length) return false;
+  withTransaction(db, () => {
+    db.run('DELETE FROM account_transactions WHERE recurring_item_id = ?', [id]);
+    db.run('DELETE FROM account_recurring_skips WHERE recurring_item_id = ?', [id]);
+    db.run('DELETE FROM account_recurring_items WHERE id = ?', [id]);
+  });
+  return true;
+}
+
+/** 지운(숨긴) 고정항목을 다시 쓰고 앞으로의 예정 내역을 다시 만든다 — 되돌리기 (I-068) */
+export function reactivateRecurringItem(db, id, now = new Date()) {
+  withTransaction(db, () => {
+    db.run('UPDATE account_recurring_items SET is_active = 1 WHERE id = ?', [id]);
+    registerRecurringItemNow(db, id, now);
+  });
 }
 
 /**
