@@ -543,8 +543,17 @@ export function fromRRule(text, start) {
   } else {
     if (freq === 'monthly' && months.length) return null;
     if (lunar) {
-      if (freq !== 'yearly' || byDay.length || monthDays.length) return null;
+      // RFC 7529처럼 BYMONTH·BYMONTHDAY는 음력의 달·날 — 없으면 start의 음력 날짜
+      if (freq !== 'yearly' || byDay.length) return null;
       rule.by = 'lunar';
+      if (months.length) {
+        rule.lmonth = intIn(months[0], 1, 12);
+        if (!rule.lmonth) return null;
+      }
+      if (monthDays.length) {
+        rule.lday = intIn(monthDays[0], 1, 30);
+        if (!rule.lday) return null;
+      }
     } else {
       if (months.length) {
         rule.month = intIn(months[0], 1, 12);
@@ -567,14 +576,28 @@ export function fromRRule(text, start) {
       }
     }
   }
-  if (map.COUNT) {
-    rule.count = intIn(map.COUNT, 1, MAX_COUNT);
-    if (!rule.count) return null;
-  } else if (map.UNTIL) {
+  // 둘 다 있으면(RFC는 하나만) 날짜로 끝내기를 따른다 — 횟수로 끝나던 반복에 '언제까지'를 더해 보내는 경우
+  if (map.UNTIL) {
     const m = /^(\d{4})(\d{2})(\d{2})/.exec(map.UNTIL);
     const until = m ? `${m[1]}-${m[2]}-${m[3]}` : '';
     if (!isValidDateStr(until)) return null;
     rule.until = until;
+  } else if (map.COUNT) {
+    rule.count = intIn(map.COUNT, 1, MAX_COUNT);
+    if (!rule.count) return null;
   }
   return normalizeRepeatRule(rule, start);
+}
+
+/** 음력 반복도 쓰는 RRULE — AI 명령 지시문용('FREQ=YEARLY;RSCALE=KOREAN;BYMONTH=3;BYMONTHDAY=5'), 나타낼 수 없으면 null */
+export function toRRuleWithLunar(raw, start) {
+  const rule = ruleAt(raw, start);
+  if (!rule || !hasAnchors(rule)) return null;
+  if (rule.by !== 'lunar') return toRRule(rule, start);
+  const parts = ['FREQ=YEARLY', 'RSCALE=KOREAN'];
+  if (rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
+  parts.push(`BYMONTH=${rule.lmonth}`, `BYMONTHDAY=${rule.lday}`);
+  if (rule.count) parts.push(`COUNT=${rule.count}`);
+  else if (rule.until) parts.push(`UNTIL=${icsDate(rule.until)}`);
+  return parts.join(';');
 }

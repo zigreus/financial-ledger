@@ -61,6 +61,11 @@ const COMMAND_RE = new RegExp([
   '얼마나|얼마\\s*(썼|나왔|였|야|지|들었|냈)|합계|몇\\s*건|보여\\s*줘|찾아',
   '카테고리|결제\\s*수단|구성원|테마|다크|어둡게|밝게|글씨|화면|열어\\s*줘|가\\s*줘',
   '일정|캘린더|달력|환율',
+  // 반복 일정(I-070) — "매주 화요일 수영 넣어 줘", "토요일마다 축구 등록해 줘", "다음 주 수영은 쉬어", "수영은 이번 달까지만".
+  // 매주·마다는 일정 만드는 말과 함께일 때만(사이에 금액이 있어도 — "매월 넷플릭스 13500원 추가"는 정기지출로 읽힌다),
+  // 또는 숫자 없이 "매주 화요일 수영"만 말했을 때. '등록비'·'등록금'은 거래다
+  '반복|(매\\s*(일|주|달|월|년)|마다|격주).*?(일정|등록(?!비|금)|넣어|만들어|잡아|추가)|^\\s*(매\\s*(일|주|달|월|년)|격주)[^\\d]*$',
+  '음력|휴강|쉬어|빠질|빠져|안\\s*가(요|$|\\s)|까지만|취소',
   // '계좌이체'는 흔한 결제수단 이름이다(첫 실행 기본값) — 그 말로는 명령으로 보지 않는다
   '계좌(?!\\s*이체)|잔액|입금|출금|월급|급여|즐겨\\s*찾기|할인\\s*(율|률|규칙)|숨겨|숨기|다시\\s*보이|보이게|연말\\s*정산|기본\\s*계좌|이\\s*기기|가려\\s*줘|가리기',
 ].join('|'));
@@ -166,6 +171,7 @@ const SCHEMA = {
               min_amount: num('할인 규칙의 최소 결제 금액(원) — "1만원 이상"이면 10000, 없으면 0'),
               balance: str('계좌의 지금 잔액(원, 숫자만) — 잔액을 말하지 않았으면 반드시 빈 문자열(0이 아니다)'),
               threshold: num('계좌 위험 금액(원) — 없애려면 -1, 그대로면 0'),
+              repeat: str('일정의 반복 — RRULE 값(FREQ=DAILY|WEEKLY|MONTHLY|YEARLY;INTERVAL=n;BYDAY=MO,WE 또는 3WE·-1FR;BYMONTHDAY=15 또는 -1;BYMONTH=5;UNTIL=YYYYMMDD 또는 COUNT=n, 음력 매년은 FREQ=YEARLY;RSCALE=KOREAN), 반복을 없애려면 NONE, 반복을 말하지 않았으면 빈 문자열'),
             },
             required: ['date', 'date_to', 'amount', 'detail', 'category', 'payment_method', 'member', 'day_of_month', 'month_of_year'],
           },
@@ -251,6 +257,8 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- 새 지출을 기록하라는 말은 actions가 아니라 entries에 넣는다 (금액·결제수단을 몰라도 넣는다 — 계좌이체로 낸 돈도 지출이다). 계좌 내역에 입금·출금을 적어 달라고 콕 집어 말할 때만 account_tx_add.',
     '- 바꾸지 않는 칸은 비워 둔다 — 특히 changes.balance는 잔액을 말하지 않았으면 0이 아니라 빈 문자열, setting.value는 고를 값을 말하지 않았으면 빈 문자열.',
     '- event_add는 일정을 만들어(추가해·등록해·넣어) 달라고 할 때만 쓴다. 일정에서 쓴 돈("엄마 생신 케이크 3만원", "여행 일정에 숙소 20만원")은 entries에만 넣고 일정을 만들지 않는다.',
+    '- 반복 일정 만들기(event_add): "매주 화요일 수영", "매월 셋째 주 토요일 모임"은 changes.repeat에 RRULE(BYDAY·BYMONTHDAY·BYMONTH를 말한 대로)을, changes.date에 오늘 이후 첫 반복 날을 적는다. 음력은 FREQ=YEARLY;RSCALE=KOREAN;BYMONTH=음력 달;BYMONTHDAY=음력 날 ("음력 3월 5일 아빠 생신").',
+    '- 반복 일정 고치기: 한 날만 빼면 event_skip. 반복을 바꾸면 event_update의 changes.repeat에 [반복 일정]의 RRULE을 고친 전체를 적고 날짜 칸은 비운다. 끝내면("이번 달까지만", "그만") COUNT 대신 UNTIL=마지막 날. 반복을 아예 없애 하루 일정으로 할 때만 NONE.',
     '- 일정·계좌·고정 입출금·즐겨찾기·정기지출은 위 목록의 번호로 고른다. 목록에 없으면 지어내지 말고 reply에 되묻는다.',
     '- 한 요청에 여러 가지가 있으면 할 일을 여러 개로 나눈다 ("식비 숨기고 외식으로 이름 바꿔" → list_hide와 list_rename).',
     PAYMENT_SAID_RULE,

@@ -166,6 +166,10 @@
 
 ## 7. AI 연동
 
+- **새 기능은 AI 명령으로도 쓸 수 있게 만듭니다.** (사용자 결정, I-070)
+  - 기능을 만들거나, 기능에 만들고·고치고·지울 수 있는 값·목록·데이터·설정을 더하면 그 할 일을 AI 명령의 할 일 모듈(`aiCommand*.js`의 `{ auto, help, plan, run, undo }`)에 함께 더합니다. 화면을 다 만든 뒤가 아니라 설계할 때부터 정합니다.
+  - 절차·기준·테스트는 **`.claude/skills/ai-command/SKILL.md`** 에 있습니다(Claude Code는 스킬로, 다른 도구는 이 파일을 직접 읽고 따릅니다).
+  - 말로 하면 위험하거나 뜻이 없는 것(파일 가져오기·내보내기, 백업, 공유, AI 키 등)은 만들지 않고 `unsupported` 안내에 적습니다.
 - API 키는 **가계부 DB(ledger.db)에 절대 저장하지 않습니다.** DB는 변경 기록·병합·내보내기로 여기저기 복사됩니다.
   - 키는 기기의 localStorage에 두고, 같은 계정의 기기끼리는 드라이브의 별도 설정 파일(OneDrive `Apps/financial-ledger/ai-settings.json`, Google Drive `financial-ledger/ai-settings.json`)로만 맞춥니다(`aiSettingsSync`). (I-015)
   - 사용자가 바꾼 설정은 `updateAIConfig`로 저장합니다. 실제로 달라진 항목(고른 공급자, 공급자별 키·모델)만 '올릴 것'으로 표시됩니다. (B-071)

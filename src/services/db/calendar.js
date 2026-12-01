@@ -215,6 +215,22 @@ export function skipCalendarEventOccurrence(db, id, date) {
   db.run('INSERT OR IGNORE INTO calendar_event_skips (event_id, date) VALUES (?, ?)', [id, date]);
 }
 
+/** 지운 날 하나를 되살린다 — 이 일정만 삭제의 되돌리기(AI 명령). 되살렸으면 true */
+export function unskipCalendarEventOccurrence(db, id, date) {
+  if (!db.exec('SELECT 1 FROM calendar_event_skips WHERE event_id = ? AND date = ?', [id, date]).length) return false;
+  db.run('DELETE FROM calendar_event_skips WHERE event_id = ? AND date = ?', [id, date]);
+  return true;
+}
+
+/** 지운 날들을 다시 적는다 — 반복을 바꾸며 비운 지운 날을 되돌릴 때(AI 명령). 이미 있는 날은 그대로 */
+export function restoreCalendarEventSkips(db, id, dates) {
+  withTransaction(db, () => {
+    (dates || []).forEach((d) => {
+      db.run('INSERT OR IGNORE INTO calendar_event_skips (event_id, date) VALUES (?, ?)', [id, d]);
+    });
+  });
+}
+
 /**
  * 반복을 그날 앞에서 끝낸다(이 일정과 이후 일정 삭제) — 횟수로 끝나던 반복은 앞선 횟수로, 아니면 앞선 마지막 날까지.
  * 그날 앞에 보이는 반복이 없으면 막는다 — 그때는 일정을 지운다.
