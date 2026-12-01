@@ -468,11 +468,16 @@ function App() {
   // DB 최초 로드 완료 시 브라우저 히스토리 초기화
   // 처음 여는 화면 (U-8) — 이 기기에서 고른 화면으로. 다만 '확인할 것'이 보일 때(I-036), 바로가기·공유로 열었을 때,
   // 빈 가계부(첫 실행 안내)일 때는 거래내역 그대로. 그리기 전에(useLayoutEffect) 정해 거래내역이 잠깐 보였다 바뀌지 않게
+  // 캘린더 바로가기(?action=calendar, I-069)로 열었으면 '확인할 것'이 있어도 캘린더로 — 바로가기를 고른 뜻대로
   useLayoutEffect(() => {
     if (!db || historyInitialized.current) return;
     historyInitialized.current = true;
     const start = getStartTab();
-    if (start !== 'list' && !launchRef.current && !isBlankLedger(db) && !hasVisibleNotices(collectOpenNotices(db))) {
+    const calendarShortcut = launchRef.current === 'calendar';
+    if (calendarShortcut && !isBlankLedger(db)) {
+      navRef.current = { ...navRef.current, activeTab: 'calendar' };
+      setActiveTab('calendar');
+    } else if (start !== 'list' && !launchRef.current && !isBlankLedger(db) && !hasVisibleNotices(collectOpenNotices(db))) {
       navRef.current = { ...navRef.current, activeTab: start };
       setActiveTab(start);
     }
@@ -518,7 +523,7 @@ function App() {
   }, [db, blankLedger, accountKey, navigate]);
 
   // 홈 화면 바로가기·공유 받기 (I-024) — 가계부를 연 뒤 한 번: 공유로 받아 둔 사진·글이 있으면 AI 입력으로,
-  // 바로가기(?action=add|ai)면 입력 창을 연다. 빈 가계부는 첫 실행 안내가 먼저다(받아 둔 것은 버린다 — 넣을 분류가 없다).
+  // 바로가기(?action=add|ai)면 입력 창을 연다(캘린더 바로가기는 위의 처음 여는 화면에서). 빈 가계부는 첫 실행 안내가 먼저다(받아 둔 것은 버린다 — 넣을 분류가 없다).
   // 주소의 표시는 지운다 — 새로고침해도 또 열리지 않게
   const launchRef = React.useRef(readLaunchAction());
   const launchHandledRef = React.useRef(false);

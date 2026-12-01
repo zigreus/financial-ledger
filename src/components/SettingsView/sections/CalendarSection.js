@@ -7,13 +7,15 @@ import {
   isTripSplitEnabled, setTripSplitEnabled,
 } from '../../../services/dbManager';
 import { useDbSnapshot } from '../../../hooks/useDbSnapshot';
+import { buildLedgerICS, icsFileName } from '../../../services/icsExport';
+import { downloadBlob } from '../../common/download';
 import { dropTargetIndex } from '../settingsUtils';
 import { OptionalFeatureHead } from '../optionalFeatures';
 import { IconGrip, IconEdit, IconTrash, IconCheck, IconClose } from '../icons';
 
 /**
  * 캘린더 — 일정 유형(추가·수정·삭제·드래그 정렬·여행 유형)과 표시 설정
- * subTab('types' | 'display')은 다른 탭에 다녀와도 유지되도록 SettingsView가 가진다.
+ * subTab('types' | 'display' | 'phone')은 다른 탭에 다녀와도 유지되도록 SettingsView가 가진다. phone: 휴대폰 캘린더로 보내기(I-069)
  */
 export default function CalendarSection({ db, dataVersion, onChanged, subTab, onSubTabChange }) {
   const live = useDbSnapshot(db, dataVersion);
@@ -26,6 +28,19 @@ export default function CalendarSection({ db, dataVersion, onChanged, subTab, on
   const [typeError, setTypeError] = useState('');
   const [typeDragId, setTypeDragId] = useState(null);
   const [typeDragOver, setTypeDragOver] = useState(null);
+  // 휴대폰 캘린더로 보내기 (I-069)
+  const [icsUpcomingOnly, setIcsUpcomingOnly] = useState(true);
+  const [icsResult, setIcsResult] = useState('');
+
+  const handleExportICS = () => {
+    const { text, count, skipped } = buildLedgerICS(db, { upcomingOnly: icsUpcomingOnly });
+    if (!count) {
+      setIcsResult(icsUpcomingOnly ? '앞으로 있는 일정이 없습니다.' : '날짜가 있는 일정이 없습니다.');
+      return;
+    }
+    downloadBlob(new Blob([text], { type: 'text/calendar;charset=utf-8' }), icsFileName());
+    setIcsResult(`일정 ${count}개를 파일에 담았습니다.${skipped ? ` (날짜 미정 ${skipped}개는 뺐습니다)` : ''}`);
+  };
 
   const eventTypes = useMemo(() => getCalendarEventTypes(live.db) || [], [live]);
   const ruleCategories = useMemo(() => getBudgetCategories(live.db), [live]);
@@ -84,7 +99,49 @@ export default function CalendarSection({ db, dataVersion, onChanged, subTab, on
           className={`settings-subtab${subTab === 'display' ? ' active' : ''}`}
           onClick={() => onSubTabChange('display')}
         >표시 설정</button>
+        <button
+          className={`settings-subtab${subTab === 'phone' ? ' active' : ''}`}
+          onClick={() => { onSubTabChange('phone'); setIcsResult(''); }}
+        >휴대폰 캘린더</button>
       </div>
+
+      {/* 휴대폰 캘린더로 보내기 (I-069) — 이 기기에서 .ics 파일을 만들어 내려받는다 */}
+      {subTab === 'phone' && (
+        <div className="cal-ics">
+          <div className="cal-ics-title">휴대폰 캘린더로 보내기</div>
+          <p className="cal-ics-text">
+            일정을 파일(.ics)로 내려받아 삼성 캘린더 같은 휴대폰 캘린더에 넣을 수 있습니다.
+            넣은 일정은 휴대폰 캘린더의 홈 화면 위젯에도 보입니다. 반복 일정은 반복 그대로 들어갑니다.
+          </p>
+          <ol className="cal-ics-steps">
+            <li>아래 버튼으로 파일을 내려받습니다.</li>
+            <li>내려받기 알림이나 &lsquo;내 파일 › 다운로드&rsquo;에서 파일을 누르고 캘린더 앱을 고릅니다.</li>
+            <li>넣을 캘린더를 고르고 저장합니다.</li>
+          </ol>
+          <div className="cal-ics-chips" role="group" aria-label="보낼 일정">
+            <button
+              type="button"
+              className={`cal-ics-chip${icsUpcomingOnly ? ' active' : ''}`}
+              aria-pressed={icsUpcomingOnly}
+              onClick={() => { setIcsUpcomingOnly(true); setIcsResult(''); }}
+            >앞으로 있는 일정</button>
+            <button
+              type="button"
+              className={`cal-ics-chip${!icsUpcomingOnly ? ' active' : ''}`}
+              aria-pressed={!icsUpcomingOnly}
+              onClick={() => { setIcsUpcomingOnly(false); setIcsResult(''); }}
+            >지난 일정도</button>
+          </div>
+          <button className="btn-primary" style={{ width: '100%' }} onClick={handleExportICS}>📲 일정 파일 내려받기</button>
+          {icsResult && <div className="cal-ics-result" role="status">{icsResult}</div>}
+          <ul className="cal-ics-notes">
+            <li>한 번 옮겨 넣는 것입니다 — 여기서 고친 일정은 휴대폰 캘린더에 따라가지 않습니다. 고친 뒤에는 다시 내려받아 넣으세요(앱에 따라 같은 일정이 하나 더 생길 수 있습니다).</li>
+            <li>음력 반복은 휴대폰 캘린더가 알아듣는 방법이 없어, 앞으로 몇 해치를 날짜마다 넣습니다.</li>
+            <li>구글 캘린더 앱은 파일을 바로 열지 못합니다 — 컴퓨터에서 구글 캘린더 웹의 설정 › 가져오기로 넣으세요.</li>
+            <li>파일은 이 기기에서 만들어지고, 어디로도 보내지 않습니다. 일정 하나만 보내려면 캘린더에서 그 일정을 열어 &lsquo;휴대폰 캘린더에 넣기&rsquo;를 누르세요.</li>
+          </ul>
+        </div>
+      )}
 
       {/* 일정 유형 서브탭 */}
       {subTab === 'types' && (

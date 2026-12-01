@@ -49,10 +49,10 @@ export async function clearSharedItems() {
   try { await caches.delete(INBOX); } catch (e) { /* 무시 */ }
 }
 
-/** 처음 연 주소의 바로가기·공유 표시 — 'add' | 'ai' | 'share' | null */
+/** 처음 연 주소의 바로가기·공유 표시 — 'add' | 'ai' | 'calendar'(캘린더 바로가기, I-069) | 'share' | null */
 export function readLaunchAction(search = typeof window !== 'undefined' ? window.location.search : '') {
   const params = new URLSearchParams(search || '');
   if (params.has('share')) return 'share';
   const action = params.get('action');
-  return action === 'add' || action === 'ai' ? action : null;
+  return action === 'add' || action === 'ai' || action === 'calendar' ? action : null;
 }

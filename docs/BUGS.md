@@ -185,6 +185,7 @@
 | I-066 | ✅ | - | AI 입력 | AI 입력이 한 건만 읽으면 '이대로 채우기'(입력 창 열기)뿐이라, 맞게 읽은 거래도 입력 창에서 한 번 더 저장해야 함 |
 | I-067 | ✅ | - | AI 입력 | AI 입력에 쓴 돈의 일정(여행·경조사 등)을 고를 수 없고, 일정도 말로 만들 수 없어 캘린더에서 따로 넣어야 함 |
 | I-068 | ✅ | - | AI 입력 | AI로 바꿀 수 있는 것이 거래·정기지출·목표·예산·선택 기능·화면 설정·목록 더하기·일정 만들기뿐이라, 이름 바꾸기·숨기기, 일정 고치기, 계좌, 할인, 즐겨찾기, 가계부 설정은 화면에서 해야 함 |
+| I-069 | ✅ | - | 캘린더 | 일정을 반복할 수 없어 매주·매월·매년(음력 생일·제사 포함) 일정을 하나씩 넣어야 하고, 일정 색이 거의 회색 하나라 단조로우며, 휴대폰 캘린더·위젯으로 볼 수 없음 |
 
 
 ## 상세
@@ -1655,3 +1656,12 @@
 - 원인: AI 명령의 할 일 종류가 정해진 몇 가지뿐이었고, AI에게 일정·계좌·즐겨찾기·가계부 설정 목록을 보내지 않아 무엇을 고를지 몰랐다.
 - 해결: 할 일 모듈(aiCommandLists·Calendar·Accounts·Settings, 할 일마다 계획·실행·되돌리기)로 목록 이름 바꾸기(참조 함께)·숨기기·지우기(쓰는 곳이 없을 때만, 되살릴 때 순서·분류 그대로), 일정 유형 더하기, 연말정산 분류, 즐겨찾기 만들기·지우기, 할인 규칙 더하기·지우기, 일정 고치기·지우기(거래 연결·나라·환율·반복의 지운 날까지 되살림)·나라와 환율, 일정 만들며 나라·환율, 거래를 일정에 넣기·빼기·할인 정하기, 그 일정의 거래 찾기, 계좌 만들기·고치기(지금 잔액은 오늘 내역을 빼 기준 잔액으로, 위험 금액·기본 계좌·월 수지 수입), 계좌 입출금 기록, 고정 입출금 만들기(바로 예정 내역)·고치기·지우기, 가계부 설정(여행 자동 카테고리·목표 표시·달력 버튼·금액 단위·빈 날짜), 구독 표시, 이 기기 사용자·열 때 가리기를 더했다. 이름·쓰임을 바꾸거나 지우는 것은 확인받고, 나머지는 바로 하고 알림의 되돌리기로 — 그사이 바뀐 것은 실행·되돌리기에서 건드리지 않는다. AI에게는 일정 목록·계좌와 고정 입출금 이름·즐겨찾기 이름·설정 값을 더 보내고(잔액·금액은 보내지 않음) 개인정보처리방침에 적었다. 결제수단 이름 바꾸기·순서·여행 정산·가져오기·백업·공유·AI 키는 화면에서 한다. 같은 요청의 이름 바꾸기는 다른 단계 뒤에 실행하고, 빈 값은 지우기로 읽지 않으며, 일정의 시작일만 말하면 기간을 지켜 옮기고, 잔액을 바꾸는 계좌 고치기와 지우기는 확인받고, 계좌이체는 명령으로 보지 않는다.
 - 파일: src/services/aiCommand.js, aiCommandShared.js·aiCommandLists.js·aiCommandCalendar.js·aiCommandAccounts.js·aiCommandSettings.js(새), src/services/db/listUndo.js(새), db/calendar.js(deleteCalendarEventForUndo·restoreDeletedCalendarEvent), db/accounts.js(registerRecurringItemNow·removeNewRecurringItem·reactivateRecurringItem·deleteNewAccount), db/favorites.js·db/discounts.js(되돌리기), dbManager.js, textEntry.js(eventChoices 범위·반복 일정), src/components/AIEntry/AIEntry.js, public/privacy.html, AGENTS.md, 테스트(aiCommandMore(새)·aiCommand)
+
+### I-069 일정을 반복할 수 없어 매주·매월·매년(음력 생일·제사 포함) 일정을 하나씩 넣어야 하고, 일정 색이 거의 회색 하나라 단조로우며, 휴대폰 캘린더·위젯으로 볼 수 없음
+- 상태: ✅ 해결 (2026-12-01)
+- 심각도: -
+- 영역: 캘린더
+- 문제: 캘린더 일정에 반복이 없어 매주 수업·매월 모임·매년 생일(음력 포함)을 날마다 따로 넣어야 했고, 유형이 셋(여행·경조사·일상)뿐인 데다 입력 창이 유형 색을 일정에 복사해 대부분 일상 회색 하나로 보였으며, 휴대폰 홈 화면 위젯으로 일정을 볼 방법이 없었다(사용자 요청).
+- 원인: 일정이 시작·종료 날짜 한 쌍뿐이라 반복 규칙을 담을 곳이 없었고, 색은 유형 하나에 묶여 같은 유형끼리 구별되지 않았으며, 웹앱은 홈 화면 위젯을 만들 수 없다.
+- 해결: 일정에 반복 규칙(repeat_rule — 매일·매주 여러 요일·주중·매월 날짜/몇째 주/마지막 주/마지막 날·매년 날짜/몇째 주/음력, N마다, 계속·날짜까지·횟수)과 지운 날 표(calendar_event_skips)를 두고(기준인 날·몇째 주·음력 날짜도 규칙에 적고, 시작일은 첫 반복 날로 맞춰 저장) 달력·날짜 목록은 반복마다 펼치며, 반복 일정의 한 날을 고치거나 지우면 이 일정만/이후/모두를 묻는다(이후는 원래 반복을 앞에서 끝내고 남은 횟수로 새 반복을, 모두는 반복 자리가 그대로면 이름·기간만, 바뀌면 원래 시작일이 든 주·달·해부터 새 규칙으로 — 자리가 바뀌어 따로 지운 날이 맞지 않으면 알리고 비움, 보이는 반복이 하나도 남지 않는 범위는 고를 수 없음). 음력은 한국 기준 표(1950~2049, 공휴일 데이터의 설·추석·부처님오신날과 맞춤). 일정 종류 7개(생일·기념일, 병원·건강, 학교·학원, 업무, 납부·금융, 운동·취미, 약속·모임)를 버전 9로 처음 열 때 한 번 유형으로 더하고(지운 것은 되살리지 않음), 새 일정은 제목으로 유형을 골라 두며, 일상 일정은 제목으로 짐작한 종류의 색으로, 같은 유형도 제목마다 밝기를 달리 보인다(유형 색을 복사해 둔 일정 색은 자동으로 돌림). 색은 자동·14색·다른 색에서 고른다. 위젯 대신 일정을 .ics로 내려받아 삼성 캘린더 등에 넣는 '휴대폰 캘린더로 보내기'(설정 › 캘린더, 일정 하나는 입력 창에서 — 반복은 RRULE·지운 날은 EXDATE, 음력은 날마다)와 앱 아이콘을 길게 눌러 여는 '캘린더' 바로가기를 더했다.
+- 파일: src/services/eventRepeat.js·lunar.js·icsExport.js(새), src/data/lunarTable.js·eventKinds.js(새), src/services/db/calendar.js·schema.js(버전 9), src/components/common/eventColor.js(새), src/components/CalendarView/CalendarView.js·RepeatField.js(새)·CalendarView.css, src/components/SettingsView/sections/CalendarSection.js·SettingsView.css, src/services/shareInbox.js, src/components/App/App.js, public/manifest.json, AGENTS.md, 테스트(eventRepeat·calendarRepeat·icsExport·EventFormRepeat(새), shareInbox)

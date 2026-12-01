@@ -42,6 +42,8 @@
 | `src/services/displayPrefs.js` + `SettingsView/sections/DisplaySettings.js` | 이 기기 화면: 글씨 크기(`--fs`)·화면 테마(`data-theme`, 기본 밝게)·처음 여는 화면·열 때 가리기(`App/PrivacyCurtain`) — 설정 › 앱. 글씨 크기·테마는 앱을 열 때 `index.html`의 스크립트가 먼저 적용 (U-1·U-2·U-7·U-8, I-039·I-040·I-045·I-046) |
 | `public/privacy.html` + `terms.html` + `src/config.js` | 개인정보처리방침·이용약관(로그인 없이 열리는 정적 페이지, 서비스 워커는 앱 화면으로 대신하지 않음) / 설정값: Azure 클라이언트 ID(`VITE_AZURE_CLIENT_ID`로 덮어씀), 운영자 이름·문의 메일(정하기 전: 앱 이름·빈 값) (I-038) |
 | `src/data/holidays.js` | 한국 공휴일(연도별) |
+| `src/services/eventRepeat.js` + lunar(`data/lunarTable.js`)·icsExport + `CalendarView/RepeatField.js` | 반복 일정(I-069): 규칙은 일정의 `repeat_rule`(JSON — 기준인 요일·날·몇째 주·달·음력 날짜도 규칙에 적는다. 시작일에서 읽기만 하면 반복의 한 날에서 고친 규칙을 시작일로 저장할 때 뜻이 바뀐다), 일정의 시작일은 첫 반복 날로 맞춰 저장(.ics의 DTSTART가 첫 반복이 되게), 이 날만 지운 것은 `calendar_event_skips`(일정을 지우면 함께, 반복 자리가 바뀌면 비움 — 날짜를 계산해 옮기지 않는다). 달력은 `getCalendarEventsInRange`가 반복마다 한 항목(`occurrence_date`·`series_from`)으로 펼치고, `getCalendarEvents`는 반복 일정을 한 번만. 이 일정만/이후/모두는 db/calendar의 `detach…`·`split…`·`skip…`·`endCalendarEventSeriesBefore`, 고를 수 있는 범위는 `getOccurrenceScopes`(보이는 반복이 하나도 남지 않는 범위는 빼서 지운 날만 남은 일정이 생기지 않게). 음력은 한국 기준 표(음력 1950~2049). 휴대폰 캘린더로 보내기는 이 기기에서 만든 .ics 내려받기(RRULE·EXDATE, 음력은 날마다) |
+| `src/components/common/eventColor.js` + `data/eventKinds.js` | 일정 색(I-069): 고른 색 > 유형 색(일상은 제목 낱말로 짐작한 종류의 색) + 제목마다 정해진 밝기 차이. 새 일정은 제목으로 유형을 골라 둔다. 종류의 기본 유형은 버전 9로 처음 열 때 한 번만 더한다(지운 것은 되살리지 않음) |
 | `src/data/starterTemplates.js` + `components/Onboarding` | 첫 실행 기본값(가구 유형별 카테고리·결제수단)과 안내. 빈 가계부(`isBlankLedger`)에만, 확정할 때 `applyStarterSetup`으로 한 번에 넣음 |
 | `src/components/*` | 화면 |
 | `src/components/TransactionList/OpenNotices.js` | 확인할 것: 앱을 열면 거래내역 맨 위에 보이는 알림 카드 하나(잔액 위험·예산·구독 결제 예정·지난달 리포트, 닫은 기록은 기기별). 거래내역은 이 카드가 있으면 이번 달 대신 이 카드로 열린다 (I-036, B-093). 무엇을 알릴지는 `collectOpenNotices`, 닫은 것을 뺀 결과는 `hasVisibleNotices` — 처음 여는 화면(U-8)도 같은 계산을 쓴다 |
@@ -138,6 +140,7 @@
 - **금지:** `toISOString()`(UTC라 한국에서 하루 전 날짜가 나옴), `new Date('YYYY-MM-DD')`(UTC 자정으로 해석). (B-011)
 - 문자열을 Date로 바꿀 때는 `new Date(y, m - 1, d)`를 씁니다.
 - 날짜 입력은 실제 달력 기준으로 검증합니다. 2월 30일, 종료일 < 시작일은 막습니다. (B-029, B-050)
+- **일정을 날짜로 찾을 때는 반복을 펼칩니다** — `getCalendarEventsInRange`(반복마다 한 항목)를 씁니다. `getCalendarEvents`의 `date_from`은 반복 일정의 첫날일 뿐이라 그 날짜로 '가까운 일정'을 고르면 반복 일정이 빠집니다. (I-069)
 - **공휴일:** 매년 하반기에 `src/data/holidays.js`에 다음 해를 추가합니다(대체공휴일 포함). 데이터가 없는 연도는 앱이 경고합니다. (B-006)
 
 ## 6. 화면(React)

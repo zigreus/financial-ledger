@@ -38,6 +38,13 @@
       "description": "사진·카드 문자·말로 바로 입력합니다",
       "url": "/?action=ai",
       "icons": [{ "src": "logo192_b2.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "캘린더",
+      "short_name": "캘린더",
+      "description": "일정 달력을 바로 엽니다",
+      "url": "/?action=calendar",
+      "icons": [{ "src": "logo192_b2.png", "sizes": "192x192", "type": "image/png" }]
     }
   ],
   "share_target": {

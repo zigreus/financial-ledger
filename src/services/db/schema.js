@@ -3,6 +3,7 @@
 import initSqlJs from 'sql.js';
 import { columnsOf, dbRowsToObjects, runCount, tableExists, todayLocal, withTransaction } from './common';
 import { recurringDateFor, ymOf } from './recurringDates';
+import { EVENT_KINDS, GENERAL_KIND } from '../../data/eventKinds';
 
 let SQL = null;
 
@@ -110,6 +111,14 @@ CREATE TABLE IF NOT EXISTS calendar_events (
   is_hidden INTEGER DEFAULT 0,
   sort_order INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now', 'localtime'))
+);
+
+-- 반복 일정에서 지운 날 (I-069) — 그 일정의 그 시작일 하나만 보이지 않는다. 일정을 지우면 함께 지운다
+CREATE TABLE IF NOT EXISTS calendar_event_skips (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  UNIQUE(event_id, date)
 );
 
 CREATE TABLE IF NOT EXISTS event_countries (
@@ -291,7 +300,7 @@ export async function initSQL() {
 // ── 스키마 버전 · 마이그레이션 ─────────────────────────────────────
 // 새 컬럼은 COLUMN_MIGRATIONS에 한 줄 추가한다. 새 테이블은 SCHEMA에 CREATE TABLE IF NOT EXISTS로 추가한다.
 // 실제로 무언가 바뀌었을 때만 didMigrate가 참이 되어야 한다 — 참이면 로드 직후 OneDrive에 다시 저장한다.
-export const SCHEMA_VERSION = 8; // 4: category_budgets (I-025), 5: accounts.count_income (I-026), 6: 구독 표시 (I-027), 7: 연말정산 분류 (I-029), 8: 여행 정산 (I-030)
+export const SCHEMA_VERSION = 9; // 4: category_budgets (I-025), 5: accounts.count_income (I-026), 6: 구독 표시 (I-027), 7: 연말정산 분류 (I-029), 8: 여행 정산 (I-030), 9: 반복 일정·일정 종류 (I-069)
 
 const COLUMN_MIGRATIONS = [
   // [테이블, 컬럼, 정의]
@@ -325,6 +334,8 @@ const COLUMN_MIGRATIONS = [
   ['payment_methods', 'tax_type', "TEXT NOT NULL DEFAULT ''"],
   ['budget_categories', 'tax_tag', "TEXT NOT NULL DEFAULT ''"],
   ['sub_categories', 'tax_tag', "TEXT NOT NULL DEFAULT ''"],
+  // 반복 일정(I-069): 반복 규칙 JSON(services/eventRepeat.js), 빈 문자열이면 반복 없음
+  ['calendar_events', 'repeat_rule', "TEXT NOT NULL DEFAULT ''"],
 ];
 
 /** 컬럼이 없을 때만 추가한다. 추가했으면 true. */
@@ -472,6 +483,25 @@ export function createDatabase(SQL, existingData = null) {
     return changed > 0;
   });
 
+  // ── 일정 종류 (I-069) — 이 버전으로 처음 열 때 한 번만 ─────────────────
+  // 늘 돌리면 사용자가 지운 유형이 되살아난다 — 저장된 스키마 버전이 9보다 낮을 때(새 가계부 포함), 그것도 한 번만:
+  // 다른 마이그레이션이 실패해 버전이 8에 머물러도 다시 하지 않게 한 일을 settings에 적어 둔다
+  if (storedVersion < 9) {
+    step('일정 종류 기본값', () => {
+      if (db.exec("SELECT 1 FROM settings WHERE key = 'calendar_kinds_v9'").length) return false;
+      withTransaction(db, () => {
+        addDefaultEventKinds(db);
+        // 예전 입력 창은 유형을 고르면 그 유형 색을 일정에 복사해 두었다 — 유형 색과 같은 색은 '자동'으로 돌려
+        // 유형 색을 바꾸면 따라가고 제목마다 색 차이가 보이게 한다
+        db.run(`UPDATE calendar_events SET color = ''
+          WHERE color != '' AND LOWER(color) = LOWER(COALESCE(
+            (SELECT t.color FROM calendar_event_types t WHERE t.value = calendar_events.event_type), ''))`);
+        db.run("INSERT OR REPLACE INTO settings (key, value) VALUES ('calendar_kinds_v9', '1')");
+      });
+      return true;
+    });
+  }
+
   // ── 구성원 목록 맞추기 (I-013) ─────────────────────────────────
   // 한 기기가 이름을 바꾸거나 지운 사이 다른 기기가 옛 이름으로 적은 거래가 병합되면, 목록에 없는 이름이 남는다.
   // 그 이름을 목록에 되살려 설정에서 바꾸거나 지울 수 있게 한다. 이미 맞으면 아무것도 바꾸지 않는다.
@@ -499,6 +529,32 @@ export function createDatabase(SQL, existingData = null) {
   }
 
   return { db, didMigrate, migrationErrors, newerSchema };
+}
+
+/**
+ * 일정 종류(data/eventKinds.js) 중 없는 유형을 목록 끝(일상 앞)에 더한다. 더했으면 true.
+ * 이름이 같은 유형이 이미 있으면(사용자가 먼저 만든 '병원' 등) 더하지 않는다.
+ */
+function addDefaultEventKinds(db) {
+  const rows = dbRowsToObjects(db.exec('SELECT value, label, sort_order FROM calendar_event_types'));
+  const values = new Set(rows.map(r => r.value));
+  const labels = new Set(rows.map(r => String(r.label).trim()));
+  const add = EVENT_KINDS.filter(k => !values.has(k.value) && !labels.has(k.label));
+  if (!add.length) return false;
+  const general = rows.find(r => r.value === GENERAL_KIND.value);
+  const others = rows.filter(r => r.value !== GENERAL_KIND.value);
+  let next = Math.max(-1, ...others.map(r => Number(r.sort_order) || 0)) + 1;
+  withTransaction(db, () => {
+    add.forEach((k) => {
+      db.run(`INSERT OR IGNORE INTO calendar_event_types (value, label, color, sort_order, is_system, is_trip_type)
+        VALUES (?, ?, ?, ?, 0, ?)`, [k.value, k.label, k.color, next++, k.trip ? 1 : 0]);
+    });
+    // 일상이 맨 끝이었으면 그대로 끝에 둔다
+    if (general && others.every(r => (Number(r.sort_order) || 0) <= (Number(general.sort_order) || 0))) {
+      db.run('UPDATE calendar_event_types SET sort_order = ? WHERE value = ?', [next, GENERAL_KIND.value]);
+    }
+  });
+  return true;
 }
 
 export function exportDatabase(db) {

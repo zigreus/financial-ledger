@@ -18,6 +18,12 @@ import {
   getCalendarEventLinkCounts,
   withTransaction,
   isTripSplitEnabled,
+  getCalendarEventSkips,
+  getOccurrenceScopes,
+  skipCalendarEventOccurrence,
+  endCalendarEventSeriesBefore,
+  detachCalendarEventOccurrence,
+  splitCalendarEventSeries,
 } from '../../services/dbManager';
 import { parseRate, parseForeignAmount, formatAmount } from '../../services/formulaEvaluator';
 import { getEventWallets } from '../../services/dbManager';
@@ -27,8 +33,16 @@ import TripSplitModal from '../TripSplit/TripSplitModal';
 import ModalOverlay from '../common/ModalOverlay';
 import AmountInput from '../common/AmountInput';
 import { categoryColor, categoryColorAlpha } from '../common/categoryColor';
+import { makeEventColorer, guessEventType, isHexColor } from '../common/eventColor';
+import { downloadBlob } from '../common/download';
+import { EVENT_COLOR_PRESETS } from '../../data/eventKinds';
 import { todayStr, addMonths, ymd } from '../../services/dateUtils';
+import {
+  describeRepeat, repeatRuleError, serializeRepeatRule, sameRepeatPositions, periodStart, parseRepeatRule, daysBetween, shiftDate,
+} from '../../services/eventRepeat';
+import { buildCalendarICS, icsFileName } from '../../services/icsExport';
 import { useDbSnapshot } from '../../hooks/useDbSnapshot';
+import RepeatField, { RepeatScopeDialog, repeatStateFromRule, ruleFromRepeatState, followStartDate } from './RepeatField';
 
 // ── 상수 ───────────────────────────────────────────────────
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
@@ -46,9 +60,21 @@ function eventDateRange(ev) {
   return `${formatDateKo(ev.date_from)} ~ ${formatDateKo(ev.date_to)}`;
 }
 
-function resolveEventColor(ev, eventTypeMap) {
-  if (ev.color) return ev.color;
-  return eventTypeMap[ev.event_type]?.color ?? '#9CA3AF';
+/** 반복 일정의 설명 — 반복이 아니면 '' (반복 일정 자체의 시작일로 읽는다) */
+const repeatText = ev => (ev?.repeat_rule ? describeRepeat(ev.repeat_rule, ev.series_from || ev.date_from) : '');
+
+/** 일정 하나(반복 일정이면 전체)를 휴대폰 캘린더에 넣을 .ics 파일로 내려받는다 (I-069) */
+export function downloadEventICS(db, ev, eventTypes) {
+  const series = ev.occurrence_date ? { ...ev, date_from: ev.series_from, date_to: ev.series_to } : ev;
+  const labels = new Map((eventTypes || []).map(t => [t.value, t.label]));
+  const { text, count } = buildCalendarICS([series], {
+    skipsOf: id => getCalendarEventSkips(db, id),
+    typeLabel: v => labels.get(v) || '',
+  });
+  if (!count) return false;
+  const safe = String(ev.title || '일정').replace(/[\\/:*?"<>|]/g, '').slice(0, 30) || '일정';
+  downloadBlob(new Blob([text], { type: 'text/calendar;charset=utf-8' }), icsFileName(safe));
+  return true;
 }
 
 // 일정이 걸친 기간 [시작, 끝]. 종료일이 없으면 하루짜리,
@@ -112,6 +138,9 @@ const EMPTY_FORM = {
 };
 
 export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete, onCancel, onOpenCash, onOpenSplit, eventTypes = [], eventTypeMap = {} }) {
+  // 반복 일정의 한 날을 열었으면 그날의 날짜가 칸에 보인다 — 어디까지 고칠지는 저장할 때 묻는다 (I-069)
+  const occurrenceDate = editingEvent?.repeat_rule && editingEvent.occurrence_date ? editingEvent.occurrence_date : '';
+  const seriesFrom = occurrenceDate ? editingEvent.series_from : editingEvent?.date_from || '';
   const [form, setForm] = useState(() => {
     if (editingEvent) {
       return {
@@ -125,28 +154,54 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
           ...c,
           exchange_rate: c.exchange_rate ? String(c.exchange_rate) : '',
         })),
+        repeat:     repeatStateFromRule(editingEvent.repeat_rule, editingEvent.date_from || ''),
       };
     }
     return {
       ...EMPTY_FORM,
       date_from: initialDateFrom || '',
       countries: [],
+      repeat: null,
     };
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // 유형을 직접 골랐는지 — 새 일정은 고르기 전까지 제목을 보고 유형을 골라 둔다
+  const [typeTouched, setTypeTouched] = useState(!!editingEvent);
+  // 반복 칸을 직접 바꿨는지 — 바꿨으면 '이 일정만'은 고를 수 없다
+  const [repeatTouched, setRepeatTouched] = useState(false);
+  const [scopeAsk, setScopeAsk] = useState(null); // { mode: 'save' | 'delete', options }
+  const pendingSave = useRef(null);
   const colorRef = useRef(null);
 
-  const typeInfo = eventTypeMap[form.event_type] || eventTypeMap['general'] || { color: '#9CA3AF' };
-  const displayColor = form.color || typeInfo.color;
+  const colorOf = useMemo(() => makeEventColorer(eventTypes), [eventTypes]);
+  const autoColor = colorOf({ ...form, color: '' });
+  const displayColor = isHexColor(form.color) ? form.color : autoColor;
+  const customColor = isHexColor(form.color) && !EVENT_COLOR_PRESETS.includes(form.color.toUpperCase());
 
   function setField(key, val) {
     setForm(f => ({ ...f, [key]: val }));
   }
 
   function handleTypeChange(t) {
-    const tc = eventTypeMap[t];
-    setForm(f => ({ ...f, event_type: t, color: tc ? tc.color : '' }));
+    setTypeTouched(true);
+    setForm(f => ({ ...f, event_type: t }));
+  }
+
+  function handleTitleChange(title) {
+    setForm((f) => {
+      if (typeTouched) return { ...f, title };
+      return { ...f, title, event_type: guessEventType(title, eventTypes) || 'general' };
+    });
+  }
+
+  function handleDateFromChange(value) {
+    setForm(f => ({ ...f, date_from: value, repeat: followStartDate(f.repeat, f.date_from, value) }));
+  }
+
+  function handleRepeatChange(repeat) {
+    setRepeatTouched(true);
+    setForm(f => ({ ...f, repeat }));
   }
 
   function addCountry() {
@@ -162,7 +217,7 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
     setForm(f => ({ ...f, countries: f.countries.filter((_, i) => i !== idx) }));
   }
 
-  async function handleSave() {
+  function handleSave() {
     if (!form.title.trim()) { setError('제목을 입력하세요'); return; }
     // 종료일이 시작일보다 빠르거나 시작일 없이 종료일만 있으면 달력 어디에도 나타나지 않는다
     if (form.date_to && !form.date_from) { setError('종료일이 있으면 시작일도 입력하세요'); return; }
@@ -176,22 +231,89 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
     const badRate = isTrip && form.countries.find(c => c.country.trim()
       && String(c.exchange_rate ?? '').trim() !== '' && parseForeignAmount(c.exchange_rate) === null);
     if (badRate) { setError(`${badRate.country.trim()} 환율을 올바르게 입력하세요`); return; }
-    setSaving(true);
+    // 반복 — 칸의 값이 맞는지, 규칙이 그 날짜로 되는지 (I-069)
+    const { rule, error: repeatErr } = ruleFromRepeatState(form.repeat, form.date_from);
+    if (repeatErr) { setError(repeatErr); return; }
+    // 반복 일정의 한 날은 고를 범위에 따라 검사가 다르다 — '이 일정만'은 반복을 보지 않고(마지막 날을 종료일 뒤로 옮겨도 된다),
+    // 이후·모두는 저장할 때 db/calendar가 그 범위의 시작일로 검사한다
+    const ruleErr = occurrenceDate ? '' : repeatRuleError(rule, form.date_from, form.date_to);
+    if (ruleErr) { setError(ruleErr); return; }
+    const payload = {
+      title: form.title.trim(),
+      date_from: form.date_from,
+      date_to: form.date_to,
+      event_type: form.event_type,
+      color: isHexColor(form.color) ? form.color : '',
+      note: form.note,
+      is_hidden: editingEvent?.is_hidden || 0,
+      repeat_rule: serializeRepeatRule(rule, form.date_from),
+    };
     setError('');
+    if (!occurrenceDate) { commitSave(payload, 'all'); return; }
+    // 반복 일정의 한 날 — 어디까지 고칠지 묻는다. 반복 칸을 바꿨으면 '이 일정만'은 없고, 남는 반복이 보이지 않게 되는 범위도 없다
+    const options = getOccurrenceScopes(db, editingEvent.id, occurrenceDate).filter(k => !(k === 'this' && repeatTouched));
+    // 반복 자리가 바뀌면 따로 지운 날은 새 자리와 맞지 않아 다시 보인다 — 고르기 전에 알린다
+    const skips = getCalendarEventSkips(db, editingEvent.id);
+    const notes = {};
+    const allPlan = seriesEditPlan(payload);
+    if (allPlan.clearSkips && skips.length) notes.all = `따로 지운 날 ${skips.length}개는 다시 보입니다`;
+    // 반복 날이 그대로인 날짜 옮김(2주마다를 다음 주로, 마지막 날을 하루 앞으로 등)은 모든 반복에 옮길 수 없다 — 조용히 버리지 않고 알린다
+    if (payload.repeat_rule && !allPlan.clearSkips && payload.date_from !== occurrenceDate) {
+      notes.all = '옮긴 날짜는 반복하는 날이 그대로라 모든 반복에는 적용되지 않습니다';
+    }
+    const laterSkips = skips.filter(d => d >= occurrenceDate).length;
+    const followingKeeps = payload.date_from === occurrenceDate
+      && sameRepeatPositions(editingEvent.repeat_rule, payload.repeat_rule, seriesFrom, payload.date_from);
+    if (laterSkips && !followingKeeps && payload.repeat_rule) notes.following = `이후에 따로 지운 날 ${laterSkips}개는 다시 보입니다`;
+    // 고를 것이 '모두'뿐이면 묻지 않는다 — 알릴 것이 있을 때만 보인다
+    if (options.length === 1 && !notes.all) { commitSave(payload, 'all'); return; }
+    pendingSave.current = payload;
+    setScopeAsk({ mode: 'save', options, notes });
+  }
+
+  /**
+   * '모든 반복 일정'으로 고칠 때의 반복 일정 자체 — 반복 자리(규칙·기준)가 그대로면 반복 일정의 시작일 그대로 두고
+   * (이름·기간·끝만 바뀜), 자리가 바뀌면 원래 시작일이 든 주·달·해부터 새 규칙으로 센다(매일은 옮긴 날 수만큼).
+   * 자리가 바뀌면 따로 지운 날은 맞지 않아 비운다(clearSkips). 반복을 없앴으면 고친 날짜의 일정 하나로.
+   */
+  function seriesEditPlan(payload) {
+    const next = payload.repeat_rule;
+    if (!next || !payload.date_from) return { payload, clearSkips: false };
+    const span = payload.date_to && payload.date_to > payload.date_from ? daysBetween(payload.date_from, payload.date_to) : 0;
+    const withStart = from => ({ ...payload, date_from: from, date_to: payload.date_to ? shiftDate(from, span) : '' });
+    const moved = payload.date_from !== occurrenceDate;
+    const daily = parseRepeatRule(next)?.freq === 'daily';
+    if (sameRepeatPositions(editingEvent.repeat_rule, next, seriesFrom, payload.date_from) && !(daily && moved)) {
+      return { payload: withStart(seriesFrom), clearSkips: false };
+    }
+    const from = daily ? shiftDate(seriesFrom, daysBetween(occurrenceDate, payload.date_from)) : periodStart(next, seriesFrom);
+    return { payload: withStart(from), clearSkips: true };
+  }
+
+  /** 새 일정(나눠 만든 것 포함)에 칸의 나라·환율을 넣는다 */
+  function addFormCountries(eventId) {
+    form.countries.forEach(c => {
+      if (c.country.trim()) addEventCountry(db, eventId, c.country, c.currency, parseRate(c.exchange_rate));
+    });
+  }
+
+  /**
+   * 저장 — scope: 'this'(그날만 따로) | 'following'(그날부터 새 반복) | 'all'(일정 전체, 반복 일정의 한 날이면 seriesEditPlan)
+   */
+  function commitSave(payload, scope) {
+    setSaving(true);
     try {
-      const payload = {
-        title: form.title.trim(),
-        date_from: form.date_from,
-        date_to: form.date_to,
-        event_type: form.event_type,
-        color: form.color,
-        note: form.note,
-        is_hidden: editingEvent?.is_hidden || 0,
-      };
       // 일정과 국가·환율을 한 단위로 저장 — 중간에 실패하면 전부 되돌린다
       withTransaction(db, () => {
-        if (editingEvent) {
-          updateCalendarEvent(db, editingEvent.id, payload);
+        if (!editingEvent) {
+          addFormCountries(addCalendarEvent(db, payload));
+        } else if (scope === 'this') {
+          addFormCountries(detachCalendarEventOccurrence(db, editingEvent.id, occurrenceDate, payload));
+        } else if (scope === 'following') {
+          addFormCountries(splitCalendarEventSeries(db, editingEvent.id, occurrenceDate, payload));
+        } else {
+          const plan = occurrenceDate ? seriesEditPlan(payload) : { payload, clearSkips: false };
+          updateCalendarEvent(db, editingEvent.id, plan.payload, { clearSkips: plan.clearSkips });
           // sync countries
           const oldCountries = editingEvent.countries || [];
           // 국가 이름을 지운 줄은 ✕로 지운 것과 같이 삭제한다 — 저장 루프가 건너뛰어 옛 값이 남지 않게 (B-070)
@@ -203,11 +325,6 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
             if (c.id) updateEventCountry(db, c.id, c.country, c.currency, rate);
             else addEventCountry(db, editingEvent.id, c.country, c.currency, rate);
           });
-        } else {
-          const newId = addCalendarEvent(db, payload);
-          form.countries.forEach(c => {
-            if (c.country.trim()) addEventCountry(db, newId, c.country, c.currency, parseRate(c.exchange_rate));
-          });
         }
       });
       onSave();
@@ -218,11 +335,46 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
     }
   }
 
-  async function handleDelete() {
+  function handleScopePick(scope) {
+    const ask = scopeAsk;
+    setScopeAsk(null);
+    if (ask?.mode === 'save') {
+      const payload = pendingSave.current;
+      pendingSave.current = null;
+      if (payload) commitSave(payload, scope);
+      return;
+    }
+    if (scope === 'all') { deleteWholeEvent(); return; }
+    try {
+      if (scope === 'this') skipCalendarEventOccurrence(db, editingEvent.id, occurrenceDate);
+      else endCalendarEventSeriesBefore(db, editingEvent.id, occurrenceDate);
+    } catch (e) {
+      setError(e.message);
+      return;
+    }
+    onDelete();
+  }
+
+  function handleDelete() {
     if (!editingEvent) return;
+    if (occurrenceDate) {
+      // 남는 반복이 보이지 않게 되는 범위는 없다 — 남은 반복이 이것뿐이면 일정 전체를 지운다
+      const options = getOccurrenceScopes(db, editingEvent.id, occurrenceDate);
+      if (options.length > 1) { setScopeAsk({ mode: 'delete', options }); return; }
+    }
+    deleteWholeEvent();
+  }
+
+  function handleExport() {
+    if (!downloadEventICS(db, editingEvent, eventTypes)) setError('날짜가 있는 일정만 휴대폰 캘린더로 보낼 수 있습니다');
+  }
+
+  function deleteWholeEvent() {
     // 지우면 함께 바뀌는 범위를 확인 문구에 그대로 보여준다 (deleteCalendarEvent 동작과 일치)
     const { txCount, flowCount, accountFlowCount, splitPeople, splitPayments, splitTxSettings } = getCalendarEventLinkCounts(db, editingEvent.id);
-    const lines = [`"${editingEvent.title}" 일정을 삭제할까요?`];
+    const lines = [editingEvent.repeat_rule
+      ? `"${editingEvent.title}" 반복 일정을 모두 삭제할까요? (${repeatText(editingEvent)})`
+      : `"${editingEvent.title}" 일정을 삭제할까요?`];
     if (txCount > 0) lines.push(`· 연결된 거래 ${txCount}건은 지워지지 않고, 일정 연결만 해제됩니다.`);
     if (flowCount > 0) {
       lines.push(`· 이 일정의 환전·정산 기록 ${flowCount}건이 함께 삭제됩니다.`);
@@ -250,9 +402,13 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
         <div className="cv-form-body">
           {error && <div style={{ color: 'var(--danger)', fontSize: 'calc(13px * var(--fs))' }}>{error}</div>}
 
+          {occurrenceDate && (
+            <div className="cv-rp-banner">🔁 반복 일정 · {repeatText(editingEvent)}</div>
+          )}
+
           <div className="cv-form-field">
             <label className="cv-form-label">제목 *</label>
-            <input className="cv-form-input" value={form.title} onChange={e => setField('title', e.target.value)} placeholder="일정 제목" />
+            <input className="cv-form-input" value={form.title} onChange={e => handleTitleChange(e.target.value)} placeholder="일정 제목" />
           </div>
 
           <div className="cv-form-field">
@@ -267,12 +423,15 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
                 >{t.label}</button>
               ))}
             </div>
+            {!typeTouched && form.event_type !== 'general' && (
+              <div className="cv-rp-hint">제목을 보고 골랐습니다 — 다른 유형을 눌러 바꿀 수 있습니다.</div>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: 10 }}>
             <div className="cv-form-field" style={{ flex: 1 }}>
               <label className="cv-form-label">시작일</label>
-              <input type="date" className="cv-form-input" value={form.date_from} onChange={e => setField('date_from', e.target.value)} />
+              <input type="date" className="cv-form-input" value={form.date_from} onChange={e => handleDateFromChange(e.target.value)} />
             </div>
             <div className="cv-form-field" style={{ flex: 1 }}>
               <label className="cv-form-label">종료일</label>
@@ -280,27 +439,48 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
             </div>
           </div>
 
+          <RepeatField start={form.date_from} value={form.repeat} onChange={handleRepeatChange} />
+
           <div className="cv-form-field">
             <label className="cv-form-label">색상</label>
-            <div className="cv-form-color-row">
-              <div style={{ position: 'relative', flexShrink: 0 }}>
-                <div className="cv-form-color-swatch" style={{ background: displayColor }} />
+            <div className="cv-color-row" role="group" aria-label="일정 색">
+              <button
+                type="button"
+                className={`cv-color-auto${!isHexColor(form.color) ? ' active' : ''}`}
+                onClick={() => setField('color', '')}
+                aria-pressed={!isHexColor(form.color)}
+              >
+                <span className="cv-color-auto-dot" style={{ background: autoColor }} />
+                자동
+              </button>
+              {EVENT_COLOR_PRESETS.map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`cv-color-swatch${isHexColor(form.color) && form.color.toUpperCase() === c ? ' active' : ''}`}
+                  style={{ background: c }}
+                  aria-label={`색 ${c}`}
+                  aria-pressed={isHexColor(form.color) && form.color.toUpperCase() === c}
+                  onClick={() => setField('color', c)}
+                />
+              ))}
+              <label
+                className={`cv-color-swatch cv-color-custom${customColor ? ' active' : ''}`}
+                style={customColor ? { background: form.color } : undefined}
+                title="다른 색"
+              >
+                {!customColor && <span aria-hidden="true">＋</span>}
                 <input
                   ref={colorRef}
                   type="color"
-                  className="cv-form-color-input"
+                  aria-label="다른 색 고르기"
                   value={displayColor}
                   onChange={e => setField('color', e.target.value)}
-                  style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', width: '100%', height: '100%' }}
                 />
-              </div>
-              <input
-                className="cv-form-input cv-form-color-hex"
-                value={form.color || typeInfo.color}
-                onChange={e => setField('color', e.target.value)}
-                placeholder={typeInfo.color}
-                maxLength={7}
-              />
+              </label>
+            </div>
+            <div className="cv-rp-hint">
+              {isHexColor(form.color) ? '고른 색으로 보입니다.' : '자동: 유형에 맞는 색으로, 같은 유형끼리도 제목마다 조금씩 다르게 보입니다.'}
             </div>
           </div>
 
@@ -377,6 +557,12 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
               rows={3}
             />
           </div>
+
+          {editingEvent && editingEvent.date_from && (
+            <button type="button" className="cv-form-export-btn" onClick={handleExport}>
+              📲 휴대폰 캘린더에 넣기 (.ics 파일)
+            </button>
+          )}
         </div>
 
         <div className="cv-form-footer">
@@ -388,6 +574,15 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
             {saving ? '저장 중…' : '저장'}
           </button>
         </div>
+        {scopeAsk && (
+          <RepeatScopeDialog
+            mode={scopeAsk.mode}
+            options={scopeAsk.options}
+            notes={scopeAsk.notes}
+            onPick={handleScopePick}
+            onCancel={() => { setScopeAsk(null); pendingSave.current = null; }}
+          />
+        )}
     </ModalOverlay>
   );
 }
@@ -434,6 +629,8 @@ export default function CalendarView({ db, dataVersion = 0, goTodayKey, onChange
     () => Object.fromEntries(eventTypes.map(t => [t.value, t])),
     [eventTypes]
   );
+  // 일정 색 — 고른 색, 아니면 유형(일상은 제목으로 짐작한 종류)의 색에 제목마다 밝기 차이 (I-069)
+  const colorOf = useMemo(() => makeEventColorer(eventTypes), [eventTypes]);
 
   const events = useMemo(() => live.db ? getCalendarEventsInRange(live.db, monthStart, monthEnd) : [], [live, monthStart, monthEnd]);
   const undatedEvents = useMemo(() => live.db ? getUndatedCalendarEvents(live.db) : [], [live]);
@@ -676,7 +873,7 @@ export default function CalendarView({ db, dataVersion = 0, goTodayKey, onChange
                     const left = `${startCol * colW}%`;
                     const width = `${(endCol - startCol + 1) * colW}%`;
                     const top = lane * 16 + 2;
-                    const color = resolveEventColor(ev, eventTypeMap);
+                    const color = colorOf(ev);
                     return (
                       <div
                         key={bi}
@@ -700,7 +897,7 @@ export default function CalendarView({ db, dataVersion = 0, goTodayKey, onChange
           <div className="cv-undated-title">날짜 미정</div>
           {undatedEvents.map(ev => (
             <div key={ev.id} className="cv-undated-item" onClick={() => handleUndatedClick(ev)}>
-              <div className="cv-event-dot" style={{ background: resolveEventColor(ev, eventTypeMap) }} />
+              <div className="cv-event-dot" style={{ background: colorOf(ev) }} />
               <span className="cv-undated-item-title">{ev.title}</span>
               <span className="cv-undated-item-type">{eventTypeMap[ev.event_type]?.label || ''}</span>
             </div>
@@ -733,11 +930,12 @@ export default function CalendarView({ db, dataVersion = 0, goTodayKey, onChange
                     const isTrip = eventTypeMap[ev.event_type]?.is_trip_type === 1;
                     const wallets = isTrip ? getEventWallets(db, ev.id).filter(w => Math.abs(w.balance) >= 0.005) : [];
                     return (
-                      <div key={ev.id} className="cv-bs-event-item" onClick={() => { setSelectedDate(null); setEditingEvent(ev); setInternalEventForm(true); }}>
-                        <div className="cv-bs-event-bar" style={{ background: resolveEventColor(ev, eventTypeMap) }} />
+                      <div key={`${ev.id}-${ev.occurrence_date || ''}`} className="cv-bs-event-item" onClick={() => { setSelectedDate(null); setEditingEvent(ev); setInternalEventForm(true); }}>
+                        <div className="cv-bs-event-bar" style={{ background: colorOf(ev) }} />
                         <div className="cv-bs-event-info">
                           <div className="cv-bs-event-title">{ev.title}</div>
                           <div className="cv-bs-event-dates">{eventDateRange(ev)}</div>
+                          {ev.repeat_rule && <div className="cv-bs-event-repeat">🔁 {repeatText(ev)}</div>}
                           {wallets.length > 0 && (
                             <div className="cv-bs-event-cash">
                               💰 남은 현금 {wallets.map(w =>

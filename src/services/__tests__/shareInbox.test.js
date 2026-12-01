@@ -74,6 +74,7 @@ test('Cache Storage가 없으면(지원 안 함) 조용히 없음', async () => 
 test('처음 연 주소의 바로가기·공유 표시', () => {
   expect(readLaunchAction('?action=add')).toBe('add');
   expect(readLaunchAction('?action=ai')).toBe('ai');
+  expect(readLaunchAction('?action=calendar')).toBe('calendar');
   expect(readLaunchAction('?share=1')).toBe('share');
   expect(readLaunchAction('?action=delete-all')).toBeNull();
   expect(readLaunchAction('')).toBeNull();
