@@ -1,6 +1,7 @@
 /**
  * AI 명령 (I-051) — AI 입력 상자에 무엇이든 말하면 상황에 맞게 처리한다.
- * "어제 스타벅스 지워줘", "넷플릭스 정기지출 17000원으로", "식비 예산 50만원", "이번 달 외식 얼마 썼어?", "어둡게 해 줘"
+ * "어제 스타벅스 지워줘", "넷플릭스 정기지출 17000원으로", "식비 예산 50만원", "이번 달 외식 얼마 썼어?", "어둡게 해 줘",
+ * "다음 주 토요일 민수 결혼식 일정 추가해 줘"(I-067)
  *
  * 흐름
  *  1) AI에게 이 가계부의 목록(결제수단·카테고리·입력 습관·정기지출 이름·구성원·선택 기능)과 말한 글을 보내
@@ -10,7 +11,7 @@
  *     목록에 없는 카테고리·결제수단, 없는 날짜, 잘못된 금액은 그 단계를 막고 이유를 보인다.
  *  3) runPlan이 사용자가 고른 단계를 한 트랜잭션으로 실행하고 되돌리기 기록을 돌려준다. undoPlan이 되돌린다.
  *
- * 바로 하기와 확인받기: 조회·화면 이동·화면 설정·선택 기능·목표·예산·목록 추가처럼 되돌리기 쉬운 것만 있으면 바로 하고
+ * 바로 하기와 확인받기: 조회·화면 이동·화면 설정·선택 기능·목표·예산·목록 추가·일정 만들기처럼 되돌리기 쉬운 것만 있으면 바로 하고
  * (알림의 '되돌리기'), 거래·정기지출을 고치거나 지우는 것은 맞는 거래를 보여 주고 한 번 누르면 한다 (AGENTS §2.3).
  * 새 거래만 말했으면 이 모듈은 아무것도 하지 않고 기존 말로 입력(textEntry·quickEntry)에 넘긴다.
  */
@@ -36,17 +37,18 @@ import {
   getPaymentMethodUsage, deletePaymentMethod, getMemberUsage, deleteMember,
   STARTER_NAME_MAX, withTransaction, hasForeignAmount, getDiscountRules, evaluateDiscountRule,
   setRecurringAmountCheckedOn, countCategoryBudgets,
+  getCalendarEvents, getCalendarEventTypes, addCalendarEvent, deleteCalendarEvent, getCalendarEventLinkCounts,
 } from './dbManager';
 import {
   FONT_SCALES, THEMES, START_TABS, getFontScale, setFontScale, getTheme, setTheme, getStartTab, setStartTab,
 } from './displayPrefs';
-import { isValidDateStr, todayStr, currentYearMonth } from './dateUtils';
+import { isValidDateStr, todayStr, currentYearMonth, parseDateStr } from './dateUtils';
 
 // ── 말한 글이 '명령'처럼 보이는지 ─────────────────────────────────
 
 // 새 거래 말고 다른 일을 시키는 말 — 이런 말이 있으면 명령으로 읽는다(새 거래만 있으면 말로 입력에 넘긴다).
 // 넓게 잡는다: 거래 추가를 명령으로 잘못 보내도 AI가 새 거래로 돌려주어 말로 입력으로 넘어가지만, 명령을 말로 입력에 보내면 못 알아듣는다
-const COMMAND_RE = /지워|지우|지운|삭제|없애|빼\s*줘|수정|고쳐|고치|바꿔|바꾸|변경|옮겨|정기\s*지출|정기\s*결제|구독|자동\s*이체|설정|켜\s*(줘|기|주)|꺼\s*(줘|주)|끄기|끄고|목표|예산|얼마나|얼마\s*(썼|나왔|였|야|지|들었|냈)|합계|몇\s*건|보여\s*줘|찾아|카테고리|결제\s*수단|구성원|테마|다크|어둡게|밝게|글씨|화면|열어\s*줘|가\s*줘/;
+const COMMAND_RE = /지워|지우|지운|삭제|없애|빼\s*줘|수정|고쳐|고치|바꿔|바꾸|변경|옮겨|정기\s*지출|정기\s*결제|구독|자동\s*이체|설정|켜\s*(줘|기|주)|꺼\s*(줘|주)|끄기|끄고|목표|예산|얼마나|얼마\s*(썼|나왔|였|야|지|들었|냈)|합계|몇\s*건|보여\s*줘|찾아|카테고리|결제\s*수단|구성원|테마|다크|어둡게|밝게|글씨|화면|열어\s*줘|가\s*줘|일정|캘린더|달력/;
 
 /** 거래 추가 말고 다른 일을 시키는 글인지 (카드 문자는 먼저 걸러진다) */
 export function looksLikeCommand(text) {
@@ -60,7 +62,7 @@ export const ACTION_TYPES = [
   'recurring_add', 'recurring_update', 'recurring_delete',
   'goal', 'budget', 'feature', 'display',
   'add_category', 'add_sub_category', 'add_payment_method', 'add_member',
-  'open', 'unsupported',
+  'event_add', 'open', 'unsupported',
 ];
 
 export const SCREENS = [
@@ -126,7 +128,8 @@ const SCHEMA = {
             type: 'object',
             description: '바꿀 값·새로 만들 값. 바꾸지 않는 칸은 빈 문자열·0',
             properties: {
-              date: str('새 날짜 YYYY-MM-DD'),
+              date: str('새 날짜 YYYY-MM-DD (event_add는 시작일)'),
+              date_to: str('event_add의 끝나는 날 YYYY-MM-DD — 하루짜리면 빈 문자열'),
               amount: num('새 금액(원). 목표·예산·정기지출 금액도 여기'),
               detail: str('새 세부내역'),
               category: str('새 "카테고리 > 세부카테고리" (목록 표기 그대로)'),
@@ -135,16 +138,16 @@ const SCHEMA = {
               day_of_month: num('정기지출 결제일 1~31, 말일이면 31, 모르면 0'),
               month_of_year: num('매년 결제하는 정기지출이면 그 달 1~12, 매월이면 0'),
             },
-            required: ['date', 'amount', 'detail', 'category', 'payment_method', 'member', 'day_of_month', 'month_of_year'],
+            required: ['date', 'date_to', 'amount', 'detail', 'category', 'payment_method', 'member', 'day_of_month', 'month_of_year'],
           },
           setting: {
             type: 'object',
             description: '설정·목록·화면에 쓰는 값. 쓰지 않는 칸은 빈 문자열',
             properties: {
-              key: str('feature면 선택 기능 키, display면 theme | font | start, open이면 화면 키'),
+              key: str('feature면 선택 기능 키, display면 theme | font | start, open이면 화면 키, event_add면 일정 유형 키'),
               value: str('feature: on | off, display: 고를 값의 키, goal·budget을 없애려면 "해제"'),
               month: str('goal·budget을 그 달만 바꾸면 YYYY-MM, 늘 쓰는 값이면 빈 문자열'),
-              name: str('add_*로 새로 만들 이름'),
+              name: str('add_*로 새로 만들 이름, event_add면 일정 이름'),
               parent: str('add_sub_category의 카테고리 이름'),
             },
             required: ['key', 'value', 'month', 'name', 'parent'],
@@ -177,6 +180,7 @@ const recurringLabel = r => `${r.detail || r.sub_category || r.budget_category} 
 export function buildCommandPrompt(db, text, today = todayStr()) {
   const recurring = getRecurringTransactions(db);
   const members = getMemberNames(db);
+  const eventTypes = getCalendarEventTypes(db);
   const lines = [
     buildDataContext(db, today, { text }).text,
     '',
@@ -190,6 +194,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '',
     `[화면 설정] theme: ${THEMES.map(t => `${t.key}(${t.label})`).join(', ')} / font: ${FONT_SCALES.map(f => `${f.key}(${f.label})`).join(', ')} / start(처음 여는 화면): ${START_TABS.map(t => `${t.key}(${t.label})`).join(', ')}`,
     `[화면 키] ${SCREENS.map(s => `${s.key}(${s.label})`).join(', ')}`,
+    `[일정 유형 키] ${eventTypes.map(t => `${t.value}(${t.label})`).join(', ')}`,
     '',
     '[할 일 종류]',
     '- tx_update: 거래 고치기 (target으로 찾고 changes에 바꿀 값)',
@@ -202,13 +207,16 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- feature: 선택 기능 켜고 끄기 (setting.key, setting.value on|off)',
     '- display: 이 기기 화면 설정 (setting.key theme|font|start, setting.value)',
     '- add_category / add_sub_category / add_payment_method / add_member: 목록에 새 이름 (setting.name, 세부카테고리는 setting.parent)',
+    '- event_add: 캘린더에 일정 만들기 (setting.name 일정 이름 — 말한 대로 짧게, changes.date 시작일, changes.date_to 끝나는 날(하루짜리면 빈 문자열), setting.key 일정 유형 키 — 맞는 유형이 없으면 general)',
     '- open: 화면 열기 (setting.key 화면 키)',
     '- unsupported: 앱이 할 수 없는 요청 — summary에 무엇을 못 하는지',
     '',
     '[규칙]',
     '- 새 지출을 기록하라는 말은 actions가 아니라 entries에 넣는다 (금액·결제수단을 몰라도 넣는다).',
+    '- event_add는 일정을 만들어(추가해·등록해·넣어) 달라고 할 때만 쓴다. 일정에서 쓴 돈("엄마 생신 케이크 3만원", "여행 일정에 숙소 20만원")은 entries에만 넣고 일정을 만들지 않는다.',
     PAYMENT_SAID_RULE,
     '- 날짜는 오늘 기준으로 계산한다: 어제, 지난주 금요일, 이번 달(1일~오늘), 지난달(그 달 1일~말일).',
+    '- 일정 날짜도 오늘 기준으로 계산한다: 다음 주 토요일, 12월 24일부터 27일까지, "20일부터 2박 3일"(끝나는 날 22일). 해를 말하지 않은 날짜는 오늘 이후 가장 가까운 그 날짜. 날짜를 말하지 않았으면 비운다(날짜 미정 일정).',
     '- "방금 넣은 것"은 which=last_added, "가장 최근 스타벅스"는 which=latest, 여러 건이면 all.',
     '- 금액: 9천원=9000, 1만2천원=12000, 50만원=500000.',
     '- 무엇을 할지 정할 수 없으면 actions·entries를 비우고 reply에 되묻는다. 글로만 답하지 말고 정해진 형식으로 답한다.',
@@ -243,7 +251,7 @@ export async function parseCommand({ db, ai, text, signal, onProgress, today = t
 // 바로 해도 되는 것 — 되돌리기 쉽고 거래를 바꾸지 않는다
 const AUTO_KINDS = new Set([
   'tx_query', 'open', 'display', 'feature', 'goal', 'budget',
-  'add_category', 'add_sub_category', 'add_payment_method', 'add_member',
+  'add_category', 'add_sub_category', 'add_payment_method', 'add_member', 'event_add',
 ]);
 const MAX_TARGETS = 100;
 const LIST_LIMIT = 8;
@@ -653,6 +661,62 @@ function planAddName(db, a, step) {
   return { ...step, title: `구성원 '${name}' 더하기`, data: { name } };
 }
 
+// ── 일정 만들기 (I-067) ───────────────────────────────────────────
+
+const EVENT_TITLE_MAX = 40;
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+/** '2026-12-19' → '12/19(토)', 해가 오늘과 다르면 '2027-01-02(토)' */
+const dayText = (date, today) => {
+  const label = date.slice(0, 4) === today.slice(0, 4) ? date.slice(5).replace('-', '/') : date;
+  return `${label}(${WEEKDAYS[parseDateStr(date).getDay()]})`;
+};
+/** 일정 날짜 글 — '12/19(토)', '12/24(목) ~ 12/27(일)', 날짜 미정 */
+const eventWhen = (row, today) => {
+  if (!row.date_from) return '날짜 미정';
+  return row.date_to ? `${dayText(row.date_from, today)} ~ ${dayText(row.date_to, today)}` : dayText(row.date_from, today);
+};
+const EVENT_FIELDS = ['title', 'date_from', 'date_to', 'event_type', 'color', 'note'];
+const sameEvent = (ev, row) => !!ev && EVENT_FIELDS.every(k => String(ev[k] ?? '') === String(row[k] ?? ''));
+
+/**
+ * 캘린더에 일정 만들기 — 이름·시작일·끝나는 날·유형. 날짜는 캘린더 화면과 같은 규칙으로 검사하고(끝나는 날만 있거나
+ * 시작일보다 앞이면 막음), 모르는 유형은 '일상'(general)으로. 같은 이름·날짜의 일정이 이미 있으면 막는다(숨긴 것 포함).
+ * 나라·환율은 말로 넣지 않는다 — 여행 유형이면 캘린더에서 더하라고 알린다
+ */
+function planEventAdd(db, a, step, today = todayStr()) {
+  const title = s(a.setting?.name).slice(0, EVENT_TITLE_MAX).trim();
+  if (!title) return fail(step, '일정 이름을 알 수 없어요 — 무슨 일정인지 함께 말해 주세요');
+  const from = s(a.changes?.date);
+  let to = s(a.changes?.date_to);
+  const named = { ...step, title: `일정 '${title}' 만들기` };
+  if (from && !isValidDateStr(from)) return fail(named, `날짜(${from})를 알 수 없어요`);
+  if (to && !isValidDateStr(to)) return fail(named, `날짜(${to})를 알 수 없어요`);
+  if (to && !from) return fail(named, '시작일을 알 수 없어요 — 시작하는 날을 함께 말해 주세요');
+  if (to && to < from) return fail(named, '끝나는 날이 시작일보다 앞이에요');
+  if (to === from) to = '';
+  const types = getCalendarEventTypes(db);
+  const key = s(a.setting?.key);
+  const type = types.find(t => t.value === key) || types.find(t => t.label === key)
+    || types.find(t => t.value === 'general') || types[0];
+  if (!type) return fail(named, '일정 유형을 찾지 못했어요');
+  const row = { title, date_from: from, date_to: to, event_type: type.value };
+  // 캘린더 화면은 하루짜리 일정의 끝나는 날을 시작일과 같게 둘 수도 있다 — 같은 날로 본다
+  const endOf = ev => (ev.date_to && ev.date_to !== ev.date_from ? ev.date_to : '');
+  const sameName = getCalendarEvents(db, { includeHidden: true }).filter(ev => normalizeName(ev.title) === normalizeName(title));
+  if (sameName.some(ev => (ev.date_from || '') === from && endOf(ev) === to)) return fail(named, '같은 이름·날짜의 일정이 이미 있어요');
+  const when = eventWhen(row, today);
+  const lines = [`${when} · ${type.label}`];
+  if (type.is_trip_type) lines.push('나라·환율은 캘린더에서 이 일정을 열어 더할 수 있어요');
+  const out = { ...step, title: `일정 만들기 — ${title} ${when}`, lines, data: { row } };
+  // 이름만 같은 일정이 있으면 바로 만들지 않고 보여 준다 — 그 일정에서 쓴 돈을 말한 것을 일정 만들기로 읽었을 수 있다
+  if (sameName.length) {
+    const other = sameName[0];
+    out.warnings = [`같은 이름의 일정이 이미 있어요 — ${eventWhen({ date_from: other.date_from || '', date_to: endOf(other) }, today)}`];
+    out.auto = false;
+  }
+  return out;
+}
+
 function planOpen(db, a, step) {
   const screen = SCREENS.find(x => x.key === s(a.setting?.key));
   if (!screen) return fail(step, '어느 화면인지 알 수 없어요');
@@ -674,17 +738,18 @@ const PLANNERS = {
   add_sub_category: planAddName,
   add_payment_method: planAddName,
   add_member: planAddName,
+  event_add: planEventAdd,
   open: planOpen,
 };
 
 /** AI의 할 일 하나 → 단계 { kind, title, summary, lines, warnings, ok, error, auto, data } */
-export function planAction(db, a) {
+export function planAction(db, a, today = todayStr()) {
   const kind = ACTION_TYPES.includes(s(a?.type)) ? s(a.type) : 'unsupported';
   const summary = s(a?.summary).slice(0, 200);
   const base = { kind, summary, title: summary || '할 일', lines: [], warnings: [], ok: true, error: '', auto: AUTO_KINDS.has(kind), data: null };
   if (kind === 'unsupported') return fail({ ...base, title: summary || '할 수 없는 요청' }, '아직 말로는 할 수 없어요 — 해당 화면에서 직접 해 주세요');
   try {
-    return PLANNERS[kind](db, a || {}, base);
+    return PLANNERS[kind](db, a || {}, base, today);
   } catch (e) {
     return fail(base, e.message || '처리하지 못했어요');
   }
@@ -712,9 +777,15 @@ export function buildPlan(db, parsed, today = todayStr()) {
   const actions = parsed?.actions || [];
   const entries = parsed?.entries || [];
   if (!actions.length && entries.length) return { steps: [], reply: '', addOnly: true, auto: false };
-  const steps = actions.map(a => planAction(db, a));
+  const steps = actions.map(a => planAction(db, a, today));
   // 한 문장에서 만든 이름을 바로 쓰는 단계는 만든 뒤에야 검증할 수 있다 — 막힌 이유에 그렇게 알린다
   const newNames = steps.filter(st => st.ok && st.kind.startsWith('add_')).map(st => st.data.name);
+  // 같은 문장에서 같은 일정을 두 번 만들지 않는다 (AI가 한 일정을 두 할 일로 돌려준 때)
+  steps.forEach((st, i) => {
+    if (st.ok && st.kind === 'event_add' && steps.slice(0, i).some(p => p.ok && p.kind === 'event_add' && sameEvent(p.data.row, st.data.row))) {
+      steps[i] = fail(st, '앞에서 같은 일정을 만들어요');
+    }
+  });
   steps.forEach((st, i) => {
     if (!st.ok && newNames.some(nm => st.error.includes(`'${nm}'`))) {
       steps[i] = { ...st, error: `${st.error} — 먼저 만든 뒤 다시 말해 주세요` };
@@ -807,6 +878,7 @@ export function runPlan(db, steps) {
         case 'add_sub_category': addSubCategory(db, d.parent, d.name); records.push({ kind: step.kind, name: d.name, parent: d.parent }); break;
         case 'add_payment_method': addPaymentMethod(db, d.name); records.push({ kind: step.kind, name: d.name }); break;
         case 'add_member': addMember(db, d.name); records.push({ kind: step.kind, name: d.name }); break;
+        case 'event_add': records.push({ kind: step.kind, id: addCalendarEvent(db, d.row), row: d.row }); break;
         case 'display': display.push(d); return;
         case 'open': open = d.screen; return;
         default: return;
@@ -912,6 +984,16 @@ export function undoPlan(db, records) {
         case 'add_member': {
           const ok = getMemberNames(db).includes(r.name) && getMemberUsage(db, r.name) === 0;
           if (ok) deleteMember(db, r.name);
+          tally(ok);
+          break;
+        }
+        case 'event_add': {
+          // 만든 그대로이고 아직 아무것도 붙지 않았을 때만 지운다 — 그사이 고쳤거나(이름·날짜·유형·숨김·나라) 거래·환전·정산을 붙였으면 그대로
+          const ev = getCalendarEvents(db, { includeHidden: true }).find(x => x.id === r.id);
+          const links = ev ? getCalendarEventLinkCounts(db, r.id) : null;
+          const ok = !!ev && sameEvent(ev, r.row) && !ev.is_hidden && !(ev.countries || []).length
+            && links.txCount === 0 && links.flowCount === 0 && links.splitPeople === 0 && links.splitPayments === 0;
+          if (ok) deleteCalendarEvent(db, r.id);
           tally(ok);
           break;
         }

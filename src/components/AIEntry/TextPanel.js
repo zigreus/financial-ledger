@@ -5,10 +5,12 @@ import {
   alternativePatch, applyAlternative, isSpokenPaymentWarning, isSuggestionComplete, normalizeName, suggestionName, suggestionToTransaction,
 } from '../../services/receiptAssistant';
 import { getPaymentMethods } from '../../services/dbManager';
-import { BLANK_REASON, QUICK_REASONS, isCategoryReason, mayAutoAddText, splitFamiliar } from '../../services/quickEntry';
+import {
+  BLANK_REASON, EVENT_REASON, QUICK_REASONS, isCategoryReason, mayAutoAddText, splitFamiliar,
+} from '../../services/quickEntry';
 import { findExistingTransaction } from '../../services/cardSms';
 import { isValidDateStr } from '../../services/dateUtils';
-import SuggestionDetails from './SuggestionCard';
+import SuggestionDetails, { pickableEvents } from './SuggestionCard';
 import SuggestionItem, { patchListItem } from './SuggestionItem';
 import {
   FollowUpBox, SaidSoFar, describeGaps, gapQuestion, recordPick, carryChoices, SETTINGS_KINDS,
@@ -289,11 +291,12 @@ export default function TextPanel({
 
   // 분류를 골랐으면 '분류를 확인해 달라'·'앞에 말한 대상 추천'(B-101)이던 이유는 풀렸다.
   // 결제수단을 골랐으면 '말한 결제수단 …'이던 이유도 (목록의 알림은 patchListItem이 지운다, B-096).
-  // 빈 칸을 다 채웠으면 '빈 칸이 있어요'도 (I-066)
+  // 빈 칸을 다 채웠으면 '빈 칸이 있어요'도 (I-066), 일정을 골랐으면 '일정에 넣는 거래예요'도 (I-067)
   const withoutSettledReason = (s, patch) => {
     const r = s.reviewReason;
     const settled = ('budget_category' in patch && (isCategoryReason(r) || isCarriedSubjectWarning(r)))
       || (!!patch.payment_method && isSpokenPaymentWarning(r))
+      || ('event_id' in patch && r === EVENT_REASON)
       || (r === BLANK_REASON && isSuggestionComplete(s));
     return settled ? { ...s, reviewReason: '' } : s;
   };
@@ -462,6 +465,7 @@ export default function TextPanel({
           onUseAlternative={pickAlternative}
           db={db}
           methods={getPaymentMethods(db)}
+          events={pickableEvents(db)}
           onPatch={p => updateItem(0, p)}
         />
         {followArea}
@@ -481,6 +485,7 @@ export default function TextPanel({
 
   // review — 여러 건
   const methods = getPaymentMethods(db);
+  const events = pickableEvents(db);
   const selected = items.filter(it => it.checked);
   const selectedTotal = selected.reduce((sum, it) => sum + (it.s.amount || 0), 0);
 
@@ -501,6 +506,7 @@ export default function TextPanel({
             db={db}
             item={it}
             methods={methods}
+            events={events}
             subtitle={it.s.reviewReason ? [it.s.date, it.s.eventTitle, it.s.reviewReason].filter(Boolean).join(' · ') : undefined}
             // 다 채워진 건의 체크를 끈 것(off)은 덧붙여 다시 정리해도 끈 채로 둔다
             onToggle={checked => setItems(list => list.map((x, i) => (i === idx ? { ...x, checked, off: !checked } : x)))}

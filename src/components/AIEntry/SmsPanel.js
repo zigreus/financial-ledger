@@ -4,7 +4,7 @@ import { isSuggestionComplete, suggestionToTransaction } from '../../services/re
 import { formatAmount } from '../../services/formulaEvaluator';
 import { getPaymentMethods } from '../../services/dbManager';
 import SuggestionItem, { patchListItem } from './SuggestionItem';
-import { amountText } from './SuggestionCard';
+import { amountText, pickableEvents } from './SuggestionCard';
 import QuickAutoNote from './QuickAutoNote';
 import { fullyUndone } from './useQuickBatches';
 import { QUICK_REASONS } from '../../services/quickEntry';
@@ -118,6 +118,7 @@ export default function SmsPanel({ db, initial, batches = [], onUndoAuto, onAppl
   }
 
   const methods = getPaymentMethods(db);
+  const events = pickableEvents(db);
   const selected = items.filter(it => it.checked);
   const selectedTotal = selected.reduce((sum, it) => sum + (it.s.amount || 0), 0);
   const toDelete = cancels.filter(x => x.checked && x.c.match);
@@ -161,6 +162,7 @@ export default function SmsPanel({ db, initial, batches = [], onUndoAuto, onAppl
             db={db}
             item={it}
             methods={methods}
+            events={events}
             subtitle={[`${it.s.date}${it.s.time ? ` ${it.s.time}` : ''}`, it.s.cardLabel, it.s.eventTitle, it.reason].filter(Boolean).join(' · ')}
             onToggle={checked => setItems(list => list.map((x, i) => (i === idx ? { ...x, checked } : x)))}
             onPatch={patch => setItems(list => list.map((x, i) => (i === idx ? patchListItem(x, patch) : x)))}

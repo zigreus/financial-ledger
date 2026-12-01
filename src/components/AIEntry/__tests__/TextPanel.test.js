@@ -13,7 +13,7 @@ vi.mock('../../../services/receiptAssistant', async importOriginal => ({
   ...(await importOriginal()), isSuggestionComplete: () => true, suggestionToTransaction: (db, s) => s,
 }));
 vi.mock('../../../services/dbManager', () => ({ getPaymentMethods: () => [], getTransactions: () => [] }));
-vi.mock('../SuggestionCard', () => ({ default: () => null }));
+vi.mock('../SuggestionCard', () => ({ default: () => null, pickableEvents: () => [] }));
 vi.mock('../SuggestionItem', () => ({ default: () => null, patchListItem: (it, patch) => ({ ...it, ...patch }) }));
 
 global.IS_REACT_ACT_ENVIRONMENT = true;

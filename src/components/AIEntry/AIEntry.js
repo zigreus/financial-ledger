@@ -394,7 +394,7 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
         <div className="tp-hint">
           말하듯 적거나 카드 문자를 붙여넣거나 영수증·카드 이용내역 사진을 올리세요(여러 장도 한 번에 돼요). 늘 넣던 가게는 바로 추가하고, 처음 보는 건 확인을 받아요.
           {' 사진에 없는 것(나눠 냈는지 등)은 먼저 적고 사진을 올리면 함께 읽어요.'}
-          {onCommand && ' 거래 고치기·지우기, 정기지출·예산·설정 바꾸기, "얼마 썼어?" 같은 질문도 말하면 알아서 해요.'}
+          {onCommand && ' 거래 고치기·지우기, 정기지출·예산·설정 바꾸기, 일정 추가, "얼마 썼어?" 같은 질문도 말하면 알아서 해요.'}
           카드 문자는 AI 키 없이도 읽어요.
         </div>
         {restored && quickText.trim() === restored.trim() && (

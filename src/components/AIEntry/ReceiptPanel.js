@@ -9,7 +9,7 @@ import {
 import { familiarity, splitFamiliar, isCategoryReason, BLANK_REASON, QUICK_REASONS } from '../../services/quickEntry';
 import { preparePhotos } from '../../services/imageUtils';
 import { getMemberNames, getPaymentMethods } from '../../services/dbManager';
-import SuggestionDetails, { amountText } from './SuggestionCard';
+import SuggestionDetails, { amountText, pickableEvents } from './SuggestionCard';
 import SuggestionItem, { patchListItem } from './SuggestionItem';
 import QuickAutoNote from './QuickAutoNote';
 import SingleActions from './SingleActions';
@@ -672,6 +672,7 @@ export default function ReceiptPanel({
           onUseAlternative={pickSingleAlternative}
           db={db}
           methods={getPaymentMethods(db)}
+          events={pickableEvents(db)}
           onPatch={patchSingle}
         />
         {isNearRow(s) && <NearFix s={s} disabled={pending} onFix={onBulkAdd ? fixSingle : undefined} />}
@@ -692,6 +693,7 @@ export default function ReceiptPanel({
 
   // 여러 건
   const methods = getPaymentMethods(db);
+  const events = pickableEvents(db);
   const members = getMemberNames(db);
   const selected = items.filter(isSelected);
   const fixCount = items.filter(needsFixOf).length;
@@ -819,6 +821,7 @@ export default function ReceiptPanel({
             db={db}
             item={{ ...it, checked: isSelected(it) }}
             methods={methods}
+            events={events}
             subtitle={[it.s.date, it.s.paymentHint, it.s.eventTitle, rowReason(it)].filter(Boolean).join(' · ')}
             onToggle={checked => toggle(idx, checked)}
             onPatch={p => edit(idx, p)}

@@ -52,6 +52,9 @@ export const isCategoryReason = reason => CATEGORY_REASONS.has(reason);
 /** 빈 칸 때문에 바로 넣지 않은 이유 — 빈 칸을 다 채우면 화면에서 지운다 (I-066) */
 export const BLANK_REASON = '빈 칸이 있어요';
 
+/** 말한 일정(AI가 고름) 때문에 바로 넣지 않은 이유 — 일정을 직접 고르면 화면에서 지운다 (I-067) */
+export const EVENT_REASON = '일정에 넣는 거래예요 — 맞는 일정인지 확인해 주세요';
+
 /** 말로 적은 글로 바로 넣어도 되는지 (취소·예약 같은 말이 없을 때) */
 export function mayAutoAddText(text) {
   return !UNSURE_WORDS_RE.test(String(text || ''));
@@ -199,7 +202,8 @@ export function familiarity(db, s, kind, { said, others } = {}) {
   if (!isSuggestionComplete(s)) return no(BLANK_REASON);
   if (!(Number(s.amount) > 0)) return no('금액을 확인해 주세요');
   if (s.currency && s.currency !== 'KRW') return no('외화 결제예요');
-  if (s.event_id) return no('여행 일정에 넣는 거래예요');
+  // 일정에 넣는 거래 — 외화의 여행 일정이든, 말로 입력에서 말한 일정(AI가 고름, I-067)이든 한 번 확인받는다
+  if (s.event_id) return no(s.sources?.event === 'trip' ? '여행 일정에 넣는 거래예요' : EVENT_REASON);
   if (s.duplicateOf) return no('이미 넣은 거래 같아요');
   // 사진: 가계부에 금액·날짜를 다르게 적은 같은 결제가 있거나 나눠·합쳐 적었다 (I-065)
   if (s.nearOf) {

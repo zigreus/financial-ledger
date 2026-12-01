@@ -1,12 +1,13 @@
 // 말로 입력 — 되묻기·덧붙여 말하기 (I-017)
 import initSqlJs from 'sql.js';
-import { createDatabase, addCalendarEvent, addEventCountry } from '../dbManager';
+import { createDatabase, addCalendarEvent, addEventCountry, deleteCalendarEvent } from '../dbManager';
 import { analyzeWithAI, AIError } from '../aiClient';
 import { parseTextEntry, buildTextPrompt, cleanFollowUps, isCarriedSubjectWarning, UNCLEAR } from '../textEntry';
 import {
-  applyAlternative, isSpokenPaymentWarning, otherAlternatives, paymentMatch, CATEGORY_ALT_RULE, DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_RULE,
+  applyAlternative, eventPatch, isSpokenPaymentWarning, otherAlternatives, paymentMatch, suggestionToTransaction,
+  CATEGORY_ALT_RULE, DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_RULE,
 } from '../receiptAssistant';
-import { splitFamiliar } from '../quickEntry';
+import { splitFamiliar, EVENT_REASON } from '../quickEntry';
 import { addDays } from '../dateUtils';
 
 vi.mock('../aiClient', async (importOriginal) => ({ ...(await importOriginal()), analyzeWithAI: vi.fn() }));
@@ -798,5 +799,140 @@ describe('한 번 말한 대상은 뒤의 건에도 이어진다 (B-101)', () =>
     expect(list[1]).toMatchObject({ payment_method: '현금', sub_category: '아버지' });
     expect(list[1].sources).toMatchObject({ payment_method: 'carried', category: 'carried' });
     expect(list[1].warnings).toEqual(["말한 결제수단 '현금' 추천 — 이 건도 맞는지 확인해 주세요", DAD]);
+  });
+});
+
+describe('말한 일정 (I-067)', () => {
+  const ev = (db, o) => addCalendarEvent(db, { title: '제주 여행', date_from: '2026-11-06', date_to: '2026-11-09', event_type: 'trip', ...o });
+  const withTrip = (db) => {
+    db.run("INSERT INTO budget_categories (name) VALUES ('여행')");
+    db.run("INSERT INTO sub_categories (budget_category, name) VALUES ('여행','식사')");
+    return db;
+  };
+
+  test('지시문에는 오늘 가까운 일정만 번호와 함께 — 숨긴 것·먼 것은 빼고 날짜 미정은 뒤에', () => {
+    const db = makeDb();
+    const undated = ev(db, { title: '이사', date_from: '', date_to: '', event_type: 'general' });
+    const bday = ev(db, { title: '엄마 생신', date_from: '2026-11-20', date_to: '', event_type: 'occasion' });
+    const jeju = ev(db, {});
+    ev(db, { title: '여름 여행', date_from: '2026-07-01', date_to: '2026-07-03' }); // 90일보다 전
+    ev(db, { title: '내년 여행', date_from: '2027-03-01', date_to: '' });            // 60일보다 뒤
+    const hidden = ev(db, { title: '숨긴 일정', date_from: '2026-11-08', date_to: '' });
+    db.run('UPDATE calendar_events SET is_hidden = 1 WHERE id = ?', [hidden]);
+    const p = buildTextPrompt(db, '제주 여행 흑돼지 6만원', TODAY);
+    expect(p.slice(p.indexOf('[일정 목록'), p.indexOf('[규칙]')).trim().split('\n')).toEqual([
+      '[일정 목록 — 번호: 이름 (날짜, 유형)]',
+      `${jeju}: 제주 여행 (2026-11-06~2026-11-09, 여행)`,
+      `${bday}: 엄마 생신 (2026-11-20, 경조사)`,
+      `${undated}: 이사 (날짜 미정, 일상)`,
+    ]);
+    expect(p).toContain('날짜가 일정 기간에 든다는 것만으로는 넣지 않는다');
+    const none = buildTextPrompt(makeDb(), '점심 김치찌개', TODAY);
+    expect(none).not.toContain('[일정 목록');
+    expect(none).toContain('event_id는 0으로 둔다');
+  });
+
+  test('AI가 고른 일정을 붙인다(근거는 입력한 말) — 지시문에 없던 번호는 버리고, 바로 넣지 않는다', async () => {
+    const db = makeDb();
+    const bday = ev(db, { title: '엄마 생신', date_from: '2026-11-20', date_to: '', event_type: 'occasion' });
+    const far = ev(db, { title: '내년 여행', date_from: '2027-03-01', date_to: '' });
+    const paid = { payment_method: '현금', payment_mentioned: true, payment_said: '현금', category: '식비 > 커피' };
+    analyzeWithAI.mockResolvedValue({
+      entries: [
+        entry({ detail: '케이크', amount: 30000, event_id: bday, ...paid }),
+        entry({ detail: '꽃', amount: 20000, event_id: far, ...paid }),
+        entry({ detail: '빵', amount: 5000, event_id: 999, ...paid }),
+      ],
+      question: '',
+    });
+    const [cake, flower, bread] = await parse(db, '엄마 생신 케이크 3만원, 꽃 2만원, 빵 5천원 현금');
+    expect(sentPrompt()).toContain(`${bday}: 엄마 생신`);
+    expect([cake.event_id, cake.eventTitle, cake.sources.event]).toEqual([bday, '엄마 생신', 'text']);
+    expect(cake.budget_category).toBe('식비'); // 여행이 아니면 분류는 그대로
+    expect([flower.event_id, bread.event_id]).toEqual([null, null]);
+    expect(splitFamiliar(db, [cake], 'text', { said: '엄마 생신 케이크 3만원' }).review[0].reason).toBe(EVENT_REASON);
+  });
+
+  test('여행 유형 일정을 말하면 원화 결제도 여행 카테고리 안에서 — 외화는 말한 일정보다 그 통화의 여행 일정', async () => {
+    const db = withTrip(makeDb());
+    const jeju = ev(db, {});
+    const tokyo = ev(db, { title: '도쿄 여행', date_from: '2026-11-01', date_to: '2026-11-04' });
+    addEventCountry(db, tokyo, '일본', 'JPY', 9.5);
+    analyzeWithAI.mockResolvedValue({
+      entries: [
+        entry({ detail: '흑돼지', amount: 60000, category: '식비 > 점심', event_id: jeju }),
+        entry({ date: '2026-11-02', detail: '라멘', amount: 1200, currency: 'JPY', category: '식비 > 점심', event_id: jeju }),
+      ],
+      question: '',
+    });
+    const [pork, ramen] = await parse(db, '제주 여행 흑돼지 6만원, 2일 라멘 1200엔');
+    expect([pork.event_id, pork.sources.event, pork.budget_category, pork.sources.category]).toEqual([jeju, 'text', '여행', 'trip']);
+    expect([ramen.event_id, ramen.sources.event, ramen.amount]).toEqual([tokyo, 'trip', 11400]);
+  });
+
+  test('여러 건 중 무엇인지 말하지 않은 건은 앞 건의 일정도 잇는다', async () => {
+    const db = makeDb();
+    const bday = ev(db, { title: '엄마 생신', date_from: '2026-11-20', date_to: '', event_type: 'occasion' });
+    analyzeWithAI.mockResolvedValue({
+      entries: [entry({ detail: '케이크', amount: 30000, category: '식비 > 커피', event_id: bday }), entry({ amount: 20000 })],
+      question: '',
+    });
+    const [, second] = await parse(db, '엄마 생신 케이크 3만원, 2만원');
+    expect([second.detail, second.event_id]).toEqual(['케이크', bday]);
+  });
+
+  test('결과 화면에서 일정 고르기 — 여행이면 빈 카테고리를 여행으로, 외화 결제는 고르지 않는다', () => {
+    const db = withTrip(makeDb());
+    const jeju = ev(db, {});
+    const bday = ev(db, { title: '엄마 생신', date_from: '2026-11-20', date_to: '', event_type: 'occasion' });
+    const krw = { currency: 'KRW', foreignAmount: null, budget_category: '', sub_category: '' };
+    const picked = { eventPicked: true };
+    expect(eventPatch(db, krw, String(jeju))).toEqual({ event_id: jeju, eventTitle: '제주 여행', budget_category: '여행', sub_category: '', ...picked });
+    expect(eventPatch(db, { ...krw, budget_category: '식비', sub_category: '점심' }, jeju)).toEqual({ event_id: jeju, eventTitle: '제주 여행', ...picked });
+    expect(eventPatch(db, krw, bday)).toEqual({ event_id: bday, eventTitle: '엄마 생신', ...picked });
+    expect(eventPatch(db, krw, '')).toEqual({ event_id: null, eventTitle: '', ...picked });
+    expect(eventPatch(db, krw, 999)).toEqual({ event_id: null, eventTitle: '', ...picked });
+    expect(eventPatch(db, { currency: 'JPY', foreignAmount: 1200 }, jeju)).toEqual({});
+  });
+
+  test('말한 여행 일정 때문에 여행 카테고리로 맞춘 건은 일정을 풀거나 여행 아닌 일정을 고르면 그 전 분류로 돌아간다', async () => {
+    const db = withTrip(makeDb());
+    const jeju = ev(db, {});
+    const bday = ev(db, { title: '엄마 생신', date_from: '2026-11-20', date_to: '', event_type: 'occasion' });
+    analyzeWithAI.mockResolvedValue({ entries: [entry({ detail: '감귤', amount: 30000, category: '식비 > 점심', event_id: jeju })], question: '' });
+    const [s] = await parse(db, '제주 가서 감귤 3만원');
+    expect([s.budget_category, s.sources.category, s.untripped]).toEqual(['여행', 'trip', { budget_category: '식비', sub_category: '점심' }]);
+    expect(eventPatch(db, s, '')).toEqual({ event_id: null, eventTitle: '', eventPicked: true, budget_category: '식비', sub_category: '점심' });
+    expect(eventPatch(db, s, bday)).toMatchObject({ event_id: bday, budget_category: '식비', sub_category: '점심' });
+    // 다른 여행 일정이면 여행 카테고리 그대로, 사용자가 분류를 직접 골랐으면(근거가 여행이 아님) 그대로
+    expect(eventPatch(db, s, jeju)).not.toHaveProperty('budget_category');
+    expect(eventPatch(db, { ...s, sources: {} }, '')).not.toHaveProperty('budget_category');
+  });
+
+  test('외화는 말한 일정이 그 통화의 여행이면 그것으로 — 같은 통화의 여행이 여럿일 때', async () => {
+    const db = withTrip(makeDb());
+    const tokyo = ev(db, { title: '도쿄 여행', date_from: '2026-09-01', date_to: '2026-09-04' });
+    const osaka = ev(db, { title: '오사카 여행', date_from: '2026-10-01', date_to: '2026-10-04' });
+    addEventCountry(db, tokyo, '일본', 'JPY', 9);
+    addEventCountry(db, osaka, '일본', 'JPY', 10);
+    const ramen = o => entry({ detail: '라멘', amount: 1000, currency: 'JPY', category: '식비 > 점심', ...o });
+    analyzeWithAI.mockResolvedValue({ entries: [ramen({ event_id: tokyo }), ramen({})], question: '' });
+    const [told, guessed] = await parse(db, '도쿄 여행 때 라멘 1000엔, 라멘 1000엔');
+    expect([told.event_id, told.amount]).toEqual([tokyo, 9000]);
+    expect([guessed.event_id, guessed.amount]).toEqual([osaka, 10000]); // 말하지 않았으면 예전처럼 가장 최근 여행
+  });
+
+  test('앞 건에서 이은 일정은 근거를 추천으로 보이고, 그사이 지워진 일정은 넣지 않는다', async () => {
+    const db = makeDb();
+    const bday = ev(db, { title: '엄마 생신', date_from: '2026-11-20', date_to: '', event_type: 'occasion' });
+    analyzeWithAI.mockResolvedValue({
+      entries: [entry({ detail: '케이크', amount: 30000, category: '식비 > 커피', event_id: bday }), entry({ amount: 20000 })],
+      question: '',
+    });
+    const [first, second] = await parse(db, '엄마 생신 케이크 3만원, 2만원');
+    expect([first.sources.event, second.sources.event]).toEqual(['text', 'carried']);
+    expect(suggestionToTransaction(db, first).event_id).toBe(bday);
+    deleteCalendarEvent(db, bday);
+    expect(suggestionToTransaction(db, first).event_id).toBeNull();
   });
 });

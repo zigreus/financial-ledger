@@ -4,6 +4,7 @@ import {
   createDatabase, addTransaction, getTransactions, addRecurringTransaction, getRecurringTransactions,
   getRegistrationLog, getSetting, getMonthlyGoal, isCategoryBudgetEnabled,
   isMonthlyReportEnabled, getBudgetCategories, getSubCategories, getPaymentMethods, getMemberNames, addMember,
+  getCalendarEvents, addCalendarEvent, updateCalendarEvent,
 } from '../dbManager';
 import { analyzeWithAI } from '../aiClient';
 import {
@@ -407,5 +408,86 @@ describe('리뷰 반영 — 그사이 바뀐 것·할인·되돌리기 조건', 
       act('budget', { target: { category: '반려동물' }, changes: { amount: 100000 } }),
     ], entries: [] });
     expect(plan.steps[1].error).toMatch(/먼저 만든 뒤 다시 말해 주세요/);
+  });
+});
+
+describe('일정 만들기 (I-067)', () => {
+  const E = (name, date, dateTo = '', key = 'occasion') => act('event_add', { changes: { date, date_to: dateTo }, setting: { name, key } });
+  const events = db => getCalendarEvents(db, { includeHidden: true });
+
+  test('일정·캘린더·달력 말은 명령으로 읽고, 지시문에 일정 유형 키가 들어간다', () => {
+    ['다음 주 토요일 민수 결혼식 일정 추가해 줘', '캘린더에 12월 24일 크리스마스 넣어 줘', '달력에 이사 날짜 적어 줘']
+      .forEach(t => expect(looksLikeCommand(t)).toBe(true));
+    expect(buildCommandPrompt(makeDb(), '일정 추가', TODAY)).toContain('[일정 유형 키] trip(여행), occasion(경조사), general(일상)');
+  });
+
+  test('바로 만들고(날짜에 요일을 보인다), 되돌리면 지운다', () => {
+    const db = makeDb();
+    const step = planAction(db, E('민수 결혼식', '2026-11-21'), TODAY);
+    expect(step).toMatchObject({ ok: true, auto: true, title: '일정 만들기 — 민수 결혼식 11/21(토)', lines: ['11/21(토) · 경조사'] });
+    expect(buildPlan(db, { actions: [E('민수 결혼식', '2026-11-21')], entries: [] }, TODAY).auto).toBe(true);
+    const { records, dbChanged } = runPlan(db, [step]);
+    expect(dbChanged).toBe(true);
+    expect(events(db)).toMatchObject([{ title: '민수 결혼식', date_from: '2026-11-21', date_to: '', event_type: 'occasion' }]);
+    expect(describeRun([step])).toBe('✓ 일정 만들기 — 민수 결혼식 11/21(토)');
+    expect(undoPlan(db, records)).toEqual({ undone: 1, kept: 0 });
+    expect(events(db)).toEqual([]);
+  });
+
+  test('여러 날·모르는 유형·유형 이름·날짜 미정', () => {
+    const db = makeDb();
+    const trip = planAction(db, E('오사카 여행', '2026-12-24', '2026-12-27', 'trip'), TODAY);
+    expect(trip.title).toBe('일정 만들기 — 오사카 여행 12/24(목) ~ 12/27(일)');
+    expect(trip.lines).toEqual(['12/24(목) ~ 12/27(일) · 여행', '나라·환율은 캘린더에서 이 일정을 열어 더할 수 있어요']);
+    const odd = planAction(db, E('대청소', '2027-01-02', '2027-01-02', '청소'), TODAY);
+    expect(odd.data.row).toEqual({ title: '대청소', date_from: '2027-01-02', date_to: '', event_type: 'general' });
+    expect(odd.title).toBe('일정 만들기 — 대청소 2027-01-02(토)');
+    expect(planAction(db, E('돌잔치', '2026-11-28', '', '경조사'), TODAY).data.row.event_type).toBe('occasion');
+    const undated = planAction(db, E('이사', ''), TODAY);
+    expect([undated.ok, undated.lines[0]]).toEqual([true, '날짜 미정 · 경조사']);
+  });
+
+  test('이름·날짜가 이상하면 막는다', () => {
+    const db = makeDb();
+    expect(planAction(db, E('', '2026-11-21'), TODAY).error).toContain('일정 이름');
+    expect(planAction(db, E('여행', '2026-02-30'), TODAY).error).toContain('2026-02-30');
+    expect(planAction(db, E('여행', '2026-11-21', '2026-11-20'), TODAY).error).toContain('시작일보다 앞');
+    expect(planAction(db, E('여행', '', '2026-11-20'), TODAY).error).toContain('시작일을 알 수 없어요');
+  });
+
+  test('같은 이름·날짜의 일정은 또 만들지 않는다 — 한 문장에서 두 번 말해도', () => {
+    const db = makeDb();
+    addCalendarEvent(db, { title: '민수 결혼식', date_from: '2026-11-21', date_to: '2026-11-21', event_type: 'occasion' });
+    expect(planAction(db, E('민수  결혼식', '2026-11-21'), TODAY).error).toContain('이미 있어요');
+    const plan = buildPlan(db, { actions: [E('돌잔치', '2026-11-28'), E('돌잔치', '2026-11-28')], entries: [] }, TODAY);
+    expect(plan.steps.map(st => st.ok)).toEqual([true, false]);
+  });
+
+  test('일정에서 쓴 돈은 일정을 만들지 않게 이르고, 이름만 같은 일정이 있으면 바로 만들지 않고 보여 준다', () => {
+    const db = makeDb();
+    expect(buildCommandPrompt(db, '엄마 생신 일정에 케이크 3만원', TODAY)).toContain('일정에서 쓴 돈("엄마 생신 케이크 3만원", "여행 일정에 숙소 20만원")은 entries에만 넣고');
+    addCalendarEvent(db, { title: '엄마 생신', date_from: '2026-11-20', event_type: 'occasion' });
+    const step = planAction(db, E('엄마 생신', ''), TODAY);
+    expect(step).toMatchObject({ ok: true, auto: false, warnings: ['같은 이름의 일정이 이미 있어요 — 11/20(금)'] });
+    expect(buildPlan(db, { actions: [E('엄마 생신', '')], entries: [] }, TODAY).auto).toBe(false);
+  });
+
+  test('긴 이름은 40자로 줄이고 끝 공백을 지워, 되돌리기가 만든 그대로를 알아본다', () => {
+    const db = makeDb();
+    const long = `${'가'.repeat(39)} 나`;
+    const step = planAction(db, E(long, '2026-11-21'), TODAY);
+    expect(step.data.row.title).toBe('가'.repeat(39));
+    const { records } = runPlan(db, [step]);
+    expect(undoPlan(db, records)).toEqual({ undone: 1, kept: 0 });
+  });
+
+  test('되돌리기 전에 거래를 붙였거나 고친 일정은 지우지 않는다', () => {
+    const db = makeDb();
+    const { records } = runPlan(db, [planAction(db, E('돌잔치', '2026-11-28'), TODAY), planAction(db, E('송년회', '2026-12-20'), TODAY)]);
+    const [party, yearEnd] = records;
+    tx(db, { event_id: party.id });
+    updateCalendarEvent(db, yearEnd.id, { title: '송년 모임', date_from: '2026-12-20', date_to: '', event_type: 'occasion' });
+    expect(undoPlan(db, records)).toEqual({ undone: 0, kept: 2 });
+    expect(events(db).map(e => e.title).sort()).toEqual(['돌잔치', '송년 모임'].sort());
   });
 });

@@ -200,3 +200,28 @@ test('B-096: AI 입력이 말한 결제수단을 못 맞춰 비워 두면 자동
   expect(selectByLabel(plain.container, '결제수단').value).toBe('신한');
   act(() => plain.root.unmount());
 });
+
+test('I-067: AI 입력 결과의 일정으로 채우고, 결과에서 \'일정 없음\'을 골랐으면 앞서 채운 일정도 푼다', async () => {
+  const db = makeDb();
+  const bday = M.addCalendarEvent(db, { title: '엄마 생신', date_from: '2026-11-20', event_type: 'occasion' });
+  const suggestion = {
+    date: '2026-11-20', detail: '케이크', amount: 30000, currency: 'KRW', foreignAmount: null,
+    payment_method: '현금', budget_category: '식비', sub_category: '외식',
+  };
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const show = apply => act(async () => {
+    root.render(<TransactionForm db={db} onCancel={() => {}} onSave={() => {}} aiStart={{ apply }} />);
+  });
+  await show({ ...suggestion, event_id: bday, eventTitle: '엄마 생신' });
+  expect(selectByLabel(container, '일정').value).toBe(String(bday));
+  // 일정을 말하지 않은 결과는 폼의 일정을 그대로 둔다(연속 입력이 남긴 일정 등)
+  await show({ ...suggestion, event_id: null });
+  expect(selectByLabel(container, '일정').value).toBe(String(bday));
+  // 결과 화면에서 '일정 없음'을 직접 골랐으면 푼다 — '이대로 넣기'와 같게
+  await show({ ...suggestion, event_id: null, eventPicked: true });
+  expect(selectByLabel(container, '일정').value).toBe('');
+  act(() => root.unmount());
+  container.remove();
+});

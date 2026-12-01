@@ -1,5 +1,6 @@
 import React from 'react';
 import { addDays, todayStr } from '../../services/dateUtils';
+import { eventOptionLabel } from '../common/eventLabel';
 
 /** 날짜 빠른 선택 (ROADMAP U-5) — 영수증을 몰아 적을 때 달력을 열지 않게 */
 const QUICK_DATES = [['오늘', 0], ['어제', -1], ['그제', -2]];
@@ -124,14 +125,9 @@ export default function BasicFields({
             <option value="">없음</option>
             {calendarEvents.map(ev => {
               const color = ev.color || eventTypeMap[ev.event_type]?.color || '#9CA3AF';
-              const dateLabel = ev.date_from
-                ? ev.date_to && ev.date_to !== ev.date_from
-                  ? ` (${ev.date_from.slice(0, 4)}, ${ev.date_from.slice(5)} ~ ${ev.date_to.slice(5)})`
-                  : ` (${ev.date_from.slice(0, 4)}, ${ev.date_from.slice(5)})`
-                : '';
               return (
                 <option key={ev.id} value={String(ev.id)} style={{ color }}>
-                  {ev.title}{dateLabel}
+                  {eventOptionLabel(ev)}
                 </option>
               );
             })}

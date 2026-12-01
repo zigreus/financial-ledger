@@ -13,7 +13,7 @@
 import {
   getPaymentMethods, getBudgetCategories, getSubCategories,
   getDetailPatterns, getBlankDetailHabits, getAutoPaymentMethod, getDiscountRules, evaluateDiscountRule,
-  getCalendarEvents, getCalendarEventTypes, getTripDefaultCategory,
+  getCalendarEvents, getCalendarEventTypes, getTripDefaultCategory, calendarEventExists,
 } from './dbManager';
 import { today as todayStr } from './formulaEvaluator';
 import { normalizeName } from './db/common';
@@ -37,9 +37,16 @@ export const SOURCE_LABEL = {
 
 // ── AI에게 보낼 가계부 정보 ──────────────────────────────────────
 
+const tripTypesOf = db => new Set(getCalendarEventTypes(db).filter(t => t.is_trip_type).map(t => t.value));
+
 function tripEventsOf(db) {
-  const tripTypes = new Set(getCalendarEventTypes(db).filter(t => t.is_trip_type).map(t => t.value));
+  const tripTypes = tripTypesOf(db);
   return getCalendarEvents(db).filter(ev => tripTypes.has(ev.event_type) && (ev.countries || []).length);
+}
+
+/** 여행 유형 일정인지 */
+export function isTripEvent(db, ev) {
+  return !!ev && tripTypesOf(db).has(ev.event_type);
 }
 
 export function categoryPaths(db) {
@@ -301,12 +308,17 @@ export function resolveDate(raw, today, readSource) {
   return { date: today, source: 'today' };
 }
 
-/** 외화 결제가 속할 여행 일정 — 날짜가 겹치는 일정, 없으면 가장 최근 일정 */
-export function findTrip(db, currency, date) {
+/**
+ * 외화 결제가 속할 여행 일정 — 날짜가 겹치는 일정, 없으면 가장 최근 일정.
+ * preferId: 사용자가 말한 일정(말로 입력, I-067) — 그 통화가 있는 여행이면 그것이 먼저
+ */
+export function findTrip(db, currency, date, preferId = null) {
   const candidates = tripEventsOf(db)
     .map(ev => ({ ev, country: ev.countries.find(c => String(c.currency).trim().toUpperCase() === currency) }))
     .filter(x => x.country);
   if (!candidates.length) return null;
+  const preferred = preferId ? candidates.find(({ ev }) => ev.id === preferId) : null;
+  if (preferred) return preferred;
   const inRange = candidates.find(({ ev }) =>
     ev.date_from && date >= ev.date_from && date <= (ev.date_to || ev.date_from));
   if (inRange) return inRange;
@@ -683,10 +695,10 @@ export const isSpokenPaymentWarning = w => String(w || '').startsWith(SPOKEN_PAY
 export const samePaymentPhrase = (a, b) => normalizeName(a).replace(PAYMENT_SUFFIX_RE, '') === normalizeName(b).replace(PAYMENT_SUFFIX_RE, '');
 
 /**
- * 금액·통화 → 원화 금액, 외화면 여행 일정·환율까지.
+ * 금액·통화 → 원화 금액, 외화면 여행 일정·환율까지 (preferEventId: 사용자가 말한 일정 — findTrip).
  * 반환: { amount, currency, foreignAmount, rate, event_id, eventTitle, warnings }
  */
-export function resolveAmount(db, { total, currency: rawCurrency, date }) {
+export function resolveAmount(db, { total, currency: rawCurrency, date, preferEventId = null }) {
   const warnings = [];
   const currency = /^[A-Za-z]{3}$/.test(String(rawCurrency || '').trim())
     ? String(rawCurrency).trim().toUpperCase() : 'KRW';
@@ -699,7 +711,7 @@ export function resolveAmount(db, { total, currency: rawCurrency, date }) {
     out.amount = Math.round(value);
   } else {
     out.foreignAmount = Math.round(value * 100) / 100;
-    const trip = findTrip(db, currency, date);
+    const trip = findTrip(db, currency, date, preferEventId);
     if (trip) {
       out.event_id = trip.ev.id;
       out.eventTitle = trip.ev.title;
@@ -713,16 +725,44 @@ export function resolveAmount(db, { total, currency: rawCurrency, date }) {
   return out;
 }
 
+/** 일정을 고를 수 있는 추천인지 — 원화 결제만 (외화는 그 통화의 여행 일정으로 정해진다, resolveAmount) */
+export const canPickEvent = s => !!s && (s.currency || 'KRW') === 'KRW' && (s.foreignAmount === null || s.foreignAmount === undefined);
+
+/**
+ * AI 입력 결과에서 일정을 고른다 (I-067) — 추천에 덮어쓸 값(patch). 비우거나 없는 일정이면 연결을 푼다.
+ *  - 여행 유형 일정을 골랐는데 카테고리가 비어 있으면 여행 기본 카테고리로 — 입력 창에서 일정을 고를 때와 같게
+ *  - 말한 여행 일정 때문에 여행 카테고리로 맞춘 추천(untripped)에서 여행이 아닌 것을 고르면(일정 없음 포함) 그 전 분류로 되돌린다
+ *  - eventPicked: 사용자가 골랐다 — '일정 없음'도 고른 것이라 입력 창을 채울 때 앞서 고른 일정을 지운다
+ * 외화 결제는 고르지 않는다(canPickEvent) — 바꾸지 않고 빈 patch
+ */
+export function eventPatch(db, s, eventId) {
+  if (!canPickEvent(s)) return {};
+  const id = Number(eventId);
+  const ev = id ? getCalendarEvents(db, { includeHidden: true }).find(e => e.id === id) : null;
+  const patch = ev ? { event_id: ev.id, eventTitle: ev.title, eventPicked: true } : { event_id: null, eventTitle: '', eventPicked: true };
+  const trip = !!ev && isTripEvent(db, ev);
+  const tripCategory = trip && !s.budget_category ? getTripDefaultCategory(db) : '';
+  if (tripCategory) Object.assign(patch, { budget_category: tripCategory, sub_category: '' });
+  else if (!trip && s.sources?.category === 'trip' && s.untripped) {
+    Object.assign(patch, { budget_category: s.untripped.budget_category, sub_category: s.untripped.sub_category });
+  }
+  return patch;
+}
+
 /** 바로 저장할 수 있을 만큼 채워졌는지 (폼의 필수 항목과 같음) */
 export function isSuggestionComplete(s) {
   return !!(s && s.payment_method && s.budget_category && s.sub_category && s.amount !== null && s.amount !== undefined);
 }
 
-/** 추천을 저장용 거래로 — 할인은 폼과 같은 결제수단 규칙으로 계산 */
+/**
+ * 추천을 저장용 거래로 — 할인은 폼과 같은 결제수단 규칙으로 계산.
+ * 일정은 그사이 지워졌으면(다른 기기 등) 붙이지 않는다 — 없는 일정을 가리키는 거래를 만들지 않게 (I-067)
+ */
 export function suggestionToTransaction(db, s) {
   const discount = s.payment_method && s.payment_method !== '현금'
     ? evaluateDiscountRule(getDiscountRules(db, s.payment_method), s.budget_category, s.sub_category, s.amount, s.detail)
     : 0;
+  const eventId = s.event_id && calendarEventExists(db, s.event_id) ? s.event_id : null;
   return {
     payment_method: s.payment_method,
     date: s.date,
@@ -731,8 +771,8 @@ export function suggestionToTransaction(db, s) {
     detail: s.detail || '',
     amount: s.amount,
     discount_amount: discount > 0 ? discount : 0,
-    event_id: s.event_id || null,
-    foreign_amounts: s.event_id && s.foreignAmount !== null ? { [s.currency]: s.foreignAmount } : {},
+    event_id: eventId,
+    foreign_amounts: eventId && s.foreignAmount !== null ? { [s.currency]: s.foreignAmount } : {},
   };
 }
 

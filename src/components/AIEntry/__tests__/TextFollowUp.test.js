@@ -204,3 +204,29 @@ describe('다른 건에서 이은 대상 알림 (B-101)', () => {
     expect(items[0].s).toMatchObject({ sub_category: '어머니', warnings: [] });
   });
 });
+
+describe('일정 고른 것 남기기 (I-067)', () => {
+  test('다시 정리해도 고르기 전 그대로이거나 일정이 없으면 고른 일정을 쓰고, 다른 일정을 말했으면 그 말을 따른다', () => {
+    const s = full({ event_id: 3, eventTitle: '제주 여행', sources: { event: 'text' } });
+    const patch = { event_id: 7, eventTitle: '엄마 생신' };
+    const old = [{ s: patchListItem({ s, checked: true }, patch).s, checked: true, picks: recordPick({ s }, patch) }];
+    expect(old[0].picks.event).toEqual({ from: 3, to: 7, title: '엄마 생신' });
+    expect(old[0].s.sources.event).toBeUndefined();
+    const same = carryChoices(old, [full({ event_id: 3, eventTitle: '제주 여행', sources: { event: 'text' } })]).items[0].s;
+    expect([same.event_id, same.eventTitle, same.sources.event]).toEqual([7, '엄마 생신', undefined]);
+    expect(carryChoices(old, [full()]).items[0].s.event_id).toBe(7);
+    expect(carryChoices(old, [full({ event_id: 5, eventTitle: '송년회' })]).items[0].s.event_id).toBe(5);
+    // 외화 결제는 그 통화의 여행 일정 — 고른 일정을 얹지 않는다
+    expect(carryChoices(old, [full({ currency: 'JPY', foreignAmount: 1200 })]).items[0].s.event_id).toBeUndefined();
+  });
+
+  test('일정 없음을 고른 것도 남기고, 처음 일정으로 돌아오면 고른 것이 아니다', () => {
+    const s = full({ event_id: 3, eventTitle: '제주 여행' });
+    const none = recordPick({ s }, { event_id: null, eventTitle: '' });
+    expect(none.event).toEqual({ from: 3, to: null, title: '' });
+    const { items } = carryChoices([{ s: { ...s, event_id: null, eventTitle: '' }, checked: true, picks: none }], [full({ event_id: 3, eventTitle: '제주 여행' })]);
+    expect([items[0].s.event_id, items[0].s.eventTitle]).toEqual([null, '']);
+    const back = recordPick({ s: { ...s, event_id: null }, picks: none }, { event_id: 3, eventTitle: '제주 여행' });
+    expect(back.event).toBeUndefined();
+  });
+});

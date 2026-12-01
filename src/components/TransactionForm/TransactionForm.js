@@ -18,6 +18,7 @@ import { useTripAmounts } from './useTripAmounts';
 import { useSplitPayment, splitFromEditingTx } from './useSplitPayment';
 import { useDiscountControl, useAutoDiscount } from './useAutoDiscount';
 import { round2 } from './txFormUtils';
+import { sortEventsByDate } from '../common/eventLabel';
 
 // 거래 입력 폼 — 폼 상태를 조립하고 제출한다.
 // 영역별 상태·계산은 훅(useTripAmounts, useSplitPayment, useAutoDiscount, useFavorites)이,
@@ -82,14 +83,7 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
     setBudgetCategories(getBudgetCategories(live.db));
     const types = getCalendarEventTypes(live.db);
     setEventTypeMap(Object.fromEntries(types.map(t => [t.value, t])));
-    const events = getCalendarEvents(live.db);
-    events.sort((a, b) => {
-      if (!a.date_from && !b.date_from) return 0;
-      if (!a.date_from) return 1;
-      if (!b.date_from) return -1;
-      return b.date_from.localeCompare(a.date_from);
-    });
-    setCalendarEvents(events);
+    setCalendarEvents(sortEventsByDate(getCalendarEvents(live.db)));
     setTripCategory(getTripDefaultCategory(live.db));
   }, [live]);
 
@@ -361,6 +355,10 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
       if (s.event_id) {
         next.event_id = String(s.event_id);
         next.foreign_amounts = s.foreignAmount !== null ? { [s.currency]: String(s.foreignAmount) } : {};
+      } else if (s.eventPicked && prev.event_id) {
+        // AI 입력 결과에서 '일정 없음'을 골랐다 — 앞서 고른(연속 입력이 남긴) 일정도 푼다 (I-067, '이대로 넣기'와 같게)
+        next.event_id = '';
+        next.foreign_amounts = {};
       }
       if (s.amount !== null) next.amount = String(s.amount);
       return next;

@@ -61,6 +61,12 @@ export function getUndatedCalendarEvents(db) {
   });
 }
 
+/** 그 번호의 일정이 있는지 (숨긴 것 포함) — 고른 일정이 그사이 지워졌는지 볼 때 */
+export function calendarEventExists(db, id) {
+  if (!db || !id) return false;
+  return db.exec('SELECT 1 FROM calendar_events WHERE id = ?', [id]).length > 0;
+}
+
 export function getEventCountries(db, eventId) {
   if (!db || !eventId) return [];
   const res = db.exec(

@@ -11,6 +11,7 @@ import * as M from '../../../services/dbManager';
 import { attachChangeLog } from '../../../services/changeLog';
 import App from '../App';
 import { preloadScreens } from '../screens';
+import { todayStr } from '../../../services/dateUtils';
 
 const shared = vi.hoisted(() => ({ db: null, accounts: [{ homeAccountId: 'me', username: 'me@outlook.com' }], instance: {}, reload: null }));
 
@@ -183,7 +184,8 @@ test('열려 있는 동안 다른 기기의 변경이 들어와 가계부가 비
 test('거래가 있으면 안내 없이 목록을 보여 준다', async () => {
   const db = M.createDatabase(SQL, null).db;
   M.addPaymentMethod(db, '현금');
-  M.addTransaction(db, { payment_method: '현금', date: '2026-11-01', budget_category: '식비', sub_category: '외식', detail: '점심', amount: 9000 });
+  // 거래내역은 이번 달로 열린다 — 오늘 날짜로 넣어야 보인다(고정 날짜면 그 달이 지나면 실패)
+  M.addTransaction(db, { payment_method: '현금', date: todayStr(), budget_category: '식비', sub_category: '외식', detail: '점심', amount: 9000 });
   const c = await openApp(db);
   expect(onboarding(c)).toBeNull();
   expect(c.querySelector('.first-entry')).toBeNull();

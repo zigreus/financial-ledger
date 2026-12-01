@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-102, I-067
+다음 번호: B-102, I-068
 
 ## 요약표
 
@@ -183,6 +183,7 @@
 | I-064 | ✅ | - | AI 입력 | AI가 이 가계부에서 물건·가게를 어느 세부카테고리에 넣는지 몰라, 처음 보는 물건을 가족이 넣는 곳과 다르게 분류함 |
 | I-065 | ✅ | - | AI 입력 | 카드 이용내역 사진에서 이미 넣었지만 금액·날짜를 조금 다르게 적은 결제를 몰라 또 넣게 됨 — 그 기록을 사진대로 고치게 권하기 |
 | I-066 | ✅ | - | AI 입력 | AI 입력이 한 건만 읽으면 '이대로 채우기'(입력 창 열기)뿐이라, 맞게 읽은 거래도 입력 창에서 한 번 더 저장해야 함 |
+| I-067 | ✅ | - | AI 입력 | AI 입력에 쓴 돈의 일정(여행·경조사 등)을 고를 수 없고, 일정도 말로 만들 수 없어 캘린더에서 따로 넣어야 함 |
 
 
 ## 상세
@@ -1635,3 +1636,12 @@
 - 원인: 한 건 화면은 입력 창을 채우기(onApply)만 하고 바로 넣기는 여러 건 목록의 '추가'에만 있었으며, 결제수단·카테고리도 그 화면에서 고를 수 없었다.
 - 해결: 한 건 화면에 '이대로 넣기'(한 줄 전체의 기본 버튼, 여러 건 추가와 같은 onBulkAdd)를 두고 '이대로 채우기'는 보조로 했다. 결제수단·카테고리는 그 자리에서 고르고(사진은 고르거나 다른 후보로 바꾸면 겹침을 다시 따짐), 금액·날짜를 모르거나 빈 칸이 있으면 막고 이유를 보이며, 이미 넣은 거래(같은 날 같은 금액)·바로 넣은 결제와 겹칠 수 있으면 그 이유와 함께 '그래도 넣기'로 낮추고, 누른 순간 다시 대조해 그사이 같은 거래가 들어왔으면 넣지 않는다.
 - 파일: src/components/AIEntry/SingleActions.js(새), SuggestionCard.js(SuggestionDetails 고르기 칸), TextPanel.js, ReceiptPanel.js(patchSingle·addSingle), AIEntry.js·AIAssistant.js·AIEntry.css, src/services/quickEntry.js(BLANK_REASON), src/components/App/App.js(한 건 추가 알림), 테스트(TextPanel.followup·ReceiptPanel)
+
+### I-067 AI 입력에 쓴 돈의 일정(여행·경조사 등)을 고를 수 없고, 일정도 말로 만들 수 없어 캘린더에서 따로 넣어야 함
+- 상태: ✅ 해결 (2026-12-01)
+- 심각도: -
+- 영역: AI 입력
+- 문제: 말로 입력·사진·카드 문자로 넣는 거래는 외화의 여행 일정 말고는 일정에 넣을 수 없었고, "다음 주 토요일 결혼식" 같은 일정은 캘린더에서 직접 만들어야 했다(사용자 요청: AI로 말할 때 일정도 고르고, 날짜를 말하면 일정도 알아서 추가).
+- 원인: AI에게 외화 통화가 있는 여행 일정만 보내 거래의 일정은 통화로만 정했고, 결과 화면에 일정 칸이 없었으며, AI 명령의 할 일에 일정 만들기가 없었다.
+- 해결: 말로 입력은 오늘 앞 90일~뒤 60일·날짜 미정 일정(숨긴 것 빼고 20개)을 번호와 함께 보내 사용자가 말한 일정에서 쓴 건만 그 번호를 받고(보낸 목록 안에서만, 원화에 붙이고 외화는 그 통화의 여행 일정 — 말한 일정이 그 통화의 여행이면 그것, 여행 유형이면 여행 카테고리 안에서 하되 일정을 풀면 그 전 분류로, 바로 넣지 않고 확인, 그사이 지워진 일정은 넣지 않음), 말로 입력·사진·카드 문자의 결과 화면(한 건·목록)에 입력 창과 같은 일정 고르기 칸을 두며(덧붙여 다시 정리해도 고른 일정을 이어받고, '일정 없음'을 고르면 입력 창의 일정도 품), AI 명령에 일정 만들기(event_add — 이름·시작일·끝나는 날·유형, 날짜는 캘린더와 같은 규칙으로 검사, 같은 이름·날짜면 막고 이름만 같으면 확인받음, 일정에서 쓴 돈은 일정을 만들지 않게 지시, 바로 하고 알림에 요일과 함께 보이며 되돌리기는 손대지 않은 일정만 지움)를 더했다. 개인정보처리방침에 보내는 범위를 더했다.
+- 파일: src/services/textEntry.js(eventChoices·event_id), receiptAssistant.js(isTripEvent·canPickEvent·eventPatch), aiCommand.js(event_add), quickEntry.js(EVENT_REASON), src/components/AIEntry/SuggestionCard.js(EventSelect·pickableEvents), SuggestionItem.js, TextPanel.js, TextFollowUp.js, ReceiptPanel.js, SmsPanel.js, AIEntry.js, src/components/common/eventLabel.js(새 — 입력 창과 같은 순서·표기), TransactionForm.js(applyReceipt)·BasicFields.js, src/services/db/calendar.js(calendarEventExists), public/privacy.html, 테스트(textEntry·aiCommand·quickEntry·TextFollowUp·txform·EventPicker(새), App.onboarding — 고정 날짜를 오늘로)

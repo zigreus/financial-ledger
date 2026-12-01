@@ -1,9 +1,33 @@
 import React, { useState } from 'react';
 import {
-  SOURCE_LABEL, ALTERNATIVE_LABEL, alternativePatch, categoryPaths, normalizeName, otherAlternatives,
+  SOURCE_LABEL, ALTERNATIVE_LABEL, alternativePatch, canPickEvent, categoryPaths, eventPatch, normalizeName, otherAlternatives,
 } from '../../services/receiptAssistant';
+import { getCalendarEvents } from '../../services/dbManager';
 import { formatAmount } from '../../services/formulaEvaluator';
+import { eventOptionLabel, sortEventsByDate } from '../common/eventLabel';
 import './AIEntry.css';
+
+/** AI 입력 결과에서 고를 수 있는 일정 — 입력 창과 같은 목록·순서(숨긴 일정 빼고, 늦은 날짜 먼저) (I-067) */
+export const pickableEvents = db => sortEventsByDate(getCalendarEvents(db));
+
+/** 일정을 고르는 칸을 보일지 — 원화 결제이고 고를 일정이 있거나 이미 일정이 붙었다 */
+export const showsEventPicker = (s, events) => !!events && canPickEvent(s) && (events.length > 0 || !!s.event_id);
+
+/**
+ * 일정 고르기 (I-067) — 고르면 onPatch(eventPatch(...)). 붙은 일정이 목록에 없으면(그사이 숨김) 그것도 보여
+ * '일정 없음'으로 잘못 보이지 않게
+ */
+export function EventSelect({ db, s, events, onPatch, className }) {
+  const value = s.event_id ? String(s.event_id) : '';
+  const listed = events.some(ev => String(ev.id) === value);
+  return (
+    <select className={className} aria-label="일정" value={value} onChange={e => onPatch(eventPatch(db, s, e.target.value))}>
+      <option value="">일정 없음</option>
+      {value && !listed && <option value={value}>{s.eventTitle || '고른 일정'} (숨김)</option>}
+      {events.map(ev => <option key={ev.id} value={String(ev.id)}>{eventOptionLabel(ev)}</option>)}
+    </select>
+  );
+}
 
 export function fmtForeign(n) {
   return (Math.round(n * 100) / 100).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
@@ -77,9 +101,10 @@ export function Alternatives({ s, onUse }) {
  * amountSource: 금액 근거 (영수증/입력한 말/카드 내역)
  * onUseAlternative(후보): 다른 후보로 바꾸기 — 주면 '이걸로' 버튼이 보인다
  * onPatch(고친 값)·db·methods(결제수단 목록)를 주면 결제수단·카테고리를 그 자리에서 고른다 —
- * 한 건 화면의 '이대로 넣기'가 입력 창 없이 넣을 수 있게 (I-066)
+ * 한 건 화면의 '이대로 넣기'가 입력 창 없이 넣을 수 있게 (I-066).
+ * events(pickableEvents)도 주면 원화 결제의 일정도 고른다 (I-067)
  */
-export default function SuggestionDetails({ suggestion: s, amountSource = 'receipt', onUseAlternative, onPatch, db, methods }) {
+export default function SuggestionDetails({ suggestion: s, amountSource = 'receipt', onUseAlternative, onPatch, db, methods, events }) {
   const [showItems, setShowItems] = useState(false);
   const sources = s.sources || {};
   const editable = !!onPatch && !!db;
@@ -125,7 +150,15 @@ export default function SuggestionDetails({ suggestion: s, amountSource = 'recei
           source={s.amount !== null || s.foreignAmount !== null ? amountSource : null}
           hint={s.foreignAmount !== null && s.rate > 0 ? `1 ${s.currency} = ${Math.round(s.rate * 100) / 100}원` : ''}
         />
-        {s.event_id && <Row label="일정" value={s.eventTitle} source={sources.event} />}
+        {editable && showsEventPicker(s, events) ? (
+          <Row
+            label="일정"
+            control={<EventSelect db={db} s={s} events={events} onPatch={onPatch} className="rs-row-select" />}
+            source={s.event_id ? sources.event : null}
+          />
+        ) : (
+          s.event_id && <Row label="일정" value={s.eventTitle} source={sources.event} />
+        )}
         <Row
           label="결제수단"
           value={s.payment_method || '직접 선택'}

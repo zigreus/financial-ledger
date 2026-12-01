@@ -9,11 +9,12 @@
  */
 import { analyzeWithAI, AIError } from './aiClient';
 import {
-  buildDataContext, classify, normalizeName, paymentMatch, pickPaymentMethod, pickSpokenPayment, resolveAmount, resolveDate,
+  buildDataContext, classify, isTripEvent, normalizeName, paymentMatch, pickPaymentMethod, pickSpokenPayment, resolveAmount, resolveDate,
   saidInText, suggestionName, CATEGORY_ALT_DESCRIPTION, CATEGORY_ALT_RULE, DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_DESCRIPTION, PAYMENT_SAID_RULE,
 } from './receiptAssistant';
-import { getBudgetCategories, getPaymentMethods } from './dbManager';
+import { getBudgetCategories, getCalendarEvents, getCalendarEventTypes, getPaymentMethods } from './dbManager';
 import { today as todayStr } from './formulaEvaluator';
+import { addDays, parseDateStr } from './dateUtils';
 
 const SCHEMA = {
   type: 'object',
@@ -35,8 +36,9 @@ const SCHEMA = {
           payment_said: { type: 'string', description: PAYMENT_SAID_DESCRIPTION },
           category: { type: 'string', description: '"카테고리 > 세부카테고리" 목록 중 하나, 판단 어려우면 "모름"' },
           category_alt: { type: 'string', description: CATEGORY_ALT_DESCRIPTION },
+          event_id: { type: 'number', description: '사용자가 일정 목록의 일정에서 쓴 돈이라고 말했으면 그 번호, 아니면 0' },
         },
-        required: ['date', 'merchant', 'detail', 'amount', 'currency', 'krw_amount', 'payment_method', 'payment_mentioned', 'payment_said', 'category', 'category_alt'],
+        required: ['date', 'merchant', 'detail', 'amount', 'currency', 'krw_amount', 'payment_method', 'payment_mentioned', 'payment_said', 'category', 'category_alt', 'event_id'],
       },
     },
     question: {
@@ -76,10 +78,72 @@ export function spokenTextOf(text, followUps = []) {
   return [String(text || '').trim(), ...cleanFollowUps(followUps).map(f => f.said)].join('\n');
 }
 
-export function buildTextPrompt(db, text, today = todayStr(), followUps = []) {
+// ── 말한 일정 (I-067) ─────────────────────────────────────────────
+
+// AI에게 보이는 일정 — 오늘 앞뒤로 이만큼과 겹치는 것과 날짜 미정, 가까운 순으로 이만큼까지
+const EVENT_PAST_DAYS = 90;
+const EVENT_AHEAD_DAYS = 60;
+const EVENT_LIMIT = 20;
+const EVENT_TITLE_MAX = 40;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const daysApart = (a, b) => Math.round(Math.abs(parseDateStr(a) - parseDateStr(b)) / DAY_MS);
+/** 일정 기간 [앞, 뒤] — 끝나는 날이 없으면 하루, 예전에 뒤바뀌어 저장된 것은 바로잡아 본다 (getCalendarEventsInRange와 같게) */
+const spanOf = (ev) => {
+  const a = ev.date_from;
+  const b = ev.date_to || ev.date_from;
+  return a <= b ? [a, b] : [b, a];
+};
+
+/**
+ * 말로 입력에서 AI가 고를 수 있는 일정 — 숨기지 않은 일정 중 오늘 앞 90일~뒤 60일과 겹치거나 날짜 미정인 것을
+ * 오늘과 가까운 순으로 20개까지 (날짜 미정은 뒤). 지시문에 보이고, AI가 고른 번호는 이 안에서만 받는다
+ */
+export function eventChoices(db, today = todayStr()) {
+  const lo = addDays(today, -EVENT_PAST_DAYS);
+  const hi = addDays(today, EVENT_AHEAD_DAYS);
+  const gap = (ev) => {
+    if (!ev.date_from) return Infinity;
+    const [a, b] = spanOf(ev);
+    if (today < a) return daysApart(today, a);
+    return today > b ? daysApart(b, today) : 0;
+  };
+  return getCalendarEvents(db)
+    .filter((ev) => {
+      if (!ev.date_from) return true;
+      const [a, b] = spanOf(ev);
+      return a <= hi && b >= lo;
+    })
+    .map((ev, i) => ({ ev, i, gap: gap(ev) }))
+    .sort((x, y) => (x.gap - y.gap) || (x.gap === Infinity ? x.i - y.i : 0) || (y.ev.id - x.ev.id))
+    .slice(0, EVENT_LIMIT)
+    .map(x => x.ev);
+}
+
+/** 지시문의 일정 목록 줄 — '12: 제주 여행 (2026-11-05~2026-11-09, 여행)' */
+function eventLines(db, events) {
+  const labels = new Map(getCalendarEventTypes(db).map(t => [t.value, t.label]));
+  return events.map((ev) => {
+    const [a, b] = ev.date_from ? spanOf(ev) : ['', ''];
+    const when = !a ? '날짜 미정' : a === b ? a : `${a}~${b}`;
+    const type = labels.get(ev.event_type);
+    return `${ev.id}: ${String(ev.title).slice(0, EVENT_TITLE_MAX)} (${when}${type ? `, ${type}` : ''})`;
+  });
+}
+
+/** AI가 고른 일정 번호 → 지시문에 보인 일정(events) 중 그것, 없으면 null */
+function spokenEvent(events, id) {
+  const n = Number(id);
+  return n > 0 && Array.isArray(events) ? events.find(ev => ev.id === n) || null : null;
+}
+
+export function buildTextPrompt(db, text, today = todayStr(), followUps = [], events = eventChoices(db, today)) {
   const turns = cleanFollowUps(followUps);
   const lines = [
     buildDataContext(db, today, { text: spokenTextOf(text, followUps) }).text,
+  ];
+  if (events.length) lines.push('', '[일정 목록 — 번호: 이름 (날짜, 유형)]', ...eventLines(db, events));
+  lines.push(
     '',
     '[규칙]',
     '- 한 문장에 여러 건이 있으면 각각 나눈다. "둘 다 현금"처럼 묶어 말한 건 각 건에 적용한다.',
@@ -93,9 +157,12 @@ export function buildTextPrompt(db, text, today = todayStr(), followUps = []) {
     '- 결제수단을 말하지 않았으면 입력 습관으로 추정하되 payment_mentioned=false, payment_said는 빈 문자열.',
     '- 결제수단·카테고리는 위 목록의 표기 그대로, 애매하면 "모름".',
     CATEGORY_ALT_RULE,
+    events.length
+      ? '- 사용자가 일정 목록의 일정을 말했으면(일정 이름, 또는 "여행 가서"·"결혼식 때"처럼 그 일정임을 알 수 있는 말) 그 일정에서 쓴 건의 event_id에 번호를 넣는다. 말하지 않았으면 0 — 날짜가 일정 기간에 든다는 것만으로는 넣지 않는다.'
+      : '- event_id는 0으로 둔다.',
     '- 결제 건을 하나도 정리할 수 없을 때만 entries를 비우고, question에 무엇이 부족한지 한 문장으로 되묻는다.',
     '- 되물을 때도 글로만 답하지 말고 정해진 형식(entries·question)으로 답한다.',
-  ];
+  );
   if (turns.length) {
     lines.push(
       '- 이어서 나눈 말은 처음 말한 건의 빠진 정보를 채우거나 고친 것이다. 같은 건을 따로 또 만들지 말고 하나로 합친다.',
@@ -141,10 +208,12 @@ export async function parseTextEntry({ db, ai, text, followUps = [], signal, onP
   const trimmed = String(text || '').trim();
   if (!trimmed) throw new AIError('입력할 내용을 적어 주세요', 'parse');
 
+  // 지시문에 보인 일정 — AI가 고른 일정 번호는 이 안에서만 받는다 (I-067)
+  const events = eventChoices(db, today);
   let raw;
   try {
     raw = await analyzeWithAI({
-      ai, system: SYSTEM, prompt: buildTextPrompt(db, trimmed, today, followUps), schema: SCHEMA,
+      ai, system: SYSTEM, prompt: buildTextPrompt(db, trimmed, today, followUps, events), schema: SCHEMA,
       toolName: 'record_entries', description: '사용자가 말한 지출을 거래 기록으로 정리한다', signal, onProgress,
     });
   } catch (e) {
@@ -163,7 +232,7 @@ export async function parseTextEntry({ db, ai, text, followUps = [], signal, onP
   // 한 건인데 AI가 결제수단을 말하지 않았다고 보면 — 글에 목록의 결제수단이 또렷이 있는지 앱이 한 번 더 본다 (B-096)
   const lone = list.length === 1 && !list[0].payment_mentioned && !String(list[0].payment_said || '').trim();
   const foundPayment = lone ? paymentWordIn(db, spokenText, list[0]) : '';
-  const build = (e, more) => buildTextSuggestion(db, e, today, { spokenText, foundPayment, ...more });
+  const build = (e, more) => buildTextSuggestion(db, e, today, { spokenText, foundPayment, events, ...more });
   const first = list.map(e => build(e));
   // 여러 건 중 무엇인지 말하지 않은 건 — 다른 건에서 말한 대상을 잇는다('아버지 23일 5000, 25일 7000, 8000'의 뒤 두 건, B-101)
   const carried = carriedSubjects(db, list, first);
@@ -178,7 +247,7 @@ export async function parseTextEntry({ db, ai, text, followUps = [], signal, onP
       const from = [...told].reverse().find(j => j < i) ?? told.find(j => j > i);
       next = build(raws[i], { carriedPayment: out[from].paymentSaid });
     }
-    return carried[i] ? markCarriedSubject(next, out[carried[i].from], carried[i].from < i, carried[i].detail) : next;
+    return carried[i] ? markCarriedSubject(next, out[carried[i].from], carried[i], i) : next;
   });
 }
 
@@ -223,8 +292,16 @@ function carriedSubjects(db, list, built) {
     const from = nearest(i, j => !!nameOf(raws[j]) || picked(raws[j]));
     if (from === undefined) return;
     const d = raws[from];
+    // 그 건에 말한 일정도 (I-067) — 이 건에 따로 말한 일정이 없을 때
+    const event = !(Number(e.event_id) > 0) && Number(d.event_id) > 0;
     out[i] = {
-      raw: { ...e, merchant: d.merchant, detail: d.detail, category: d.category, category_alt: d.category_alt }, from, detail: true,
+      raw: {
+        ...e, merchant: d.merchant, detail: d.detail, category: d.category, category_alt: d.category_alt,
+        event_id: event ? d.event_id : e.event_id,
+      },
+      from,
+      detail: true,
+      event,
     };
   });
   return out;
@@ -239,12 +316,17 @@ export const isCarriedSubject = s => s?.sources?.detail === 'carried' || s?.sour
 /** 다른 건에서 말한 대상을 이었다는 알림인지 — 분류를 직접 고르면 지운다 (앞머리만 본다 — 이름에 무엇이 있든) */
 export const isCarriedSubjectWarning = w => /^(앞|뒤)에 말한 '/.test(String(w || ''));
 
-/** 이은 건에 근거 '추천'과 확인 알림을 붙인다 — 짐작이라 바로 넣지 않는다. donor: 이어 준 건의 추천 */
-function markCarriedSubject(s, donor, before, detail) {
+/**
+ * 이은 건에 근거 '추천'과 확인 알림을 붙인다 — 짐작이라 바로 넣지 않는다.
+ * donor: 이어 준 건의 추천, carry: carriedSubjects의 결과(from·detail·event — 가게·세부내역·일정도 이었는지), i: 이 건의 순서
+ */
+function markCarriedSubject(s, donor, carry, i) {
+  const before = carry.from < i;
   const name = (suggestionName(donor) || donor.budget_category || '').replace(/\s+/g, ' ');
   const sources = { ...s.sources };
   if (s.budget_category && sources.category !== 'trip') sources.category = 'carried';
-  if (detail && s.detail) sources.detail = 'carried';
+  if (carry.detail && s.detail) sources.detail = 'carried';
+  if (carry.event && sources.event === 'text') sources.event = 'carried';
   return {
     ...s,
     sources,
@@ -311,14 +393,27 @@ function spokenPayment(e, spokenText) {
  * spokenText: 사용자가 쓴 글(덧붙인 말 포함) — 있으면 AI가 짚은 결제수단 표현이 정말 글에 있는지 본다
  * foundPayment: AI는 결제수단을 말하지 않았다고 했는데 앱이 글에서 찾은 결제수단 낱말 — 그것으로 고르되 바로 넣지는 않는다(확인받는다)
  * carriedPayment: 이 건은 결제수단을 말하지 않았고 다른 건에 말한 결제수단 표현 — 맞는 것이 있으면 '추천'으로 채운다(확인받는다)
+ * events: 지시문에 보인 일정(eventChoices) — AI가 고른 일정(event_id)은 이 안에서만 받는다. 주지 않으면 일정을 고르지 않는다 (I-067).
+ *   원화 결제에 붙인다 — 외화는 그 통화의 여행 일정으로 정하되(resolveAmount) 말한 일정이 그 통화의 여행이면 그것으로.
+ *   여행 유형이면 분류도 여행 일정의 것처럼(classify) — 그 전 분류는 untripped로 남겨 일정을 풀면 되돌린다
  */
-export function buildTextSuggestion(db, e, today = todayStr(), { spokenText, foundPayment = '', carriedPayment = '' } = {}) {
+export function buildTextSuggestion(db, e, today = todayStr(), {
+  spokenText, foundPayment = '', carriedPayment = '', events,
+} = {}) {
   const { date, source: dateSource } = resolveDate(e.date, today, 'text');
-  const money = withSpokenKrw(resolveAmount(db, { total: e.amount, currency: e.currency, date }), e.krw_amount);
-  const cls = classify(db, {
-    merchant: e.merchant, detail: e.detail, aiCategory: e.category, aiAltCategory: e.category_alt, eventId: money.event_id,
-    readSource: 'text', promptText: spokenText,
-  });
+  const told = spokenEvent(events, e.event_id);
+  // 외화는 그 통화의 여행 일정 — 말한 일정이 그 통화의 여행이면 그것을 먼저(같은 통화의 여행이 여럿일 때)
+  const money = withSpokenKrw(resolveAmount(db, { total: e.amount, currency: e.currency, date, preferEventId: told?.id }), e.krw_amount);
+  const toldEvent = money.currency === 'KRW' ? told : null;
+  const event = money.event_id ? { id: money.event_id, title: money.eventTitle, source: 'trip' }
+    : toldEvent ? { id: toldEvent.id, title: toldEvent.title, source: 'text' } : null;
+  const tripEventId = money.event_id || (toldEvent && isTripEvent(db, toldEvent) ? toldEvent.id : null);
+  const classifyArgs = {
+    merchant: e.merchant, detail: e.detail, aiCategory: e.category, aiAltCategory: e.category_alt, readSource: 'text', promptText: spokenText,
+  };
+  const cls = classify(db, { ...classifyArgs, eventId: tripEventId });
+  // 말한 여행 일정 때문에 여행 카테고리로 맞췄으면 그 전의 분류 — 결과 화면에서 일정을 풀면 되돌린다(eventPatch)
+  const plain = !money.event_id && tripEventId && cls.sources.category === 'trip' ? classify(db, classifyArgs) : null;
   const said = foundPayment || spokenPayment(e, spokenText);
   let pay = said === null
     ? pickPaymentMethod(db, {
@@ -338,7 +433,7 @@ export function buildTextSuggestion(db, e, today = todayStr(), { spokenText, fou
   }
 
   const sources = { date: dateSource, ...cls.sources };
-  if (money.event_id) sources.event = 'trip';
+  if (event) sources.event = event.source;
   if (pay.source) sources.payment_method = pay.source;
 
   // 말한 날짜를 쓸 수 없으면(앞날짜·없는 날짜) 오늘로 넣되 알린다 — 예약·예정을 오늘 거래로 조용히 넣지 않게 (I-022)
@@ -357,8 +452,9 @@ export function buildTextSuggestion(db, e, today = todayStr(), { spokenText, fou
     currency: money.currency,
     foreignAmount: money.foreignAmount,
     rate: money.rate,
-    event_id: money.event_id,
-    eventTitle: money.eventTitle,
+    event_id: event ? event.id : null,
+    eventTitle: event ? event.title : '',
+    untripped: plain ? { budget_category: plain.budget_category, sub_category: plain.sub_category } : null,
     payment_method: pay.payment_method,
     paymentHint: '',
     paymentSaid: said || '',

@@ -5,7 +5,7 @@ import { evaluateFormula, isIncompleteFormula } from '../../services/formulaEval
 import { isValidDateStr } from '../../services/dateUtils';
 import AmountInput from '../common/AmountInput';
 import {
-  SourceBadge, amountText, categoryText, CategoryPathSelect, splitCategoryPath, Alternatives,
+  SourceBadge, amountText, categoryText, CategoryPathSelect, splitCategoryPath, Alternatives, EventSelect, showsEventPicker,
 } from './SuggestionCard';
 import './AIEntry.css';
 
@@ -23,11 +23,12 @@ export function patchListItem(it, patch) {
   if ('budget_category' in patch && s.warnings) s.warnings = s.warnings.filter(w => !isCarriedSubjectWarning(w));
   if ('date' in patch) delete s.sources.date;
   if ('detail' in patch) delete s.sources.detail;
+  if ('event_id' in patch) delete s.sources.event; // 일정을 직접 골랐다 (I-067)
   return { ...it, s, checked: isSuggestionComplete(s) ? (it.checked || !isSuggestionComplete(it.s)) : false };
 }
 
-/** 처음 읽은 값과 달라졌는지 — 되돌리기 버튼을 보일지 (날짜·세부내역·금액·결제수단·카테고리) */
-const REVERT_FIELDS = ['date', 'detail', 'amount', 'payment_method', 'budget_category', 'sub_category'];
+/** 처음 읽은 값과 달라졌는지 — 되돌리기 버튼을 보일지 (날짜·세부내역·금액·결제수단·카테고리·일정) */
+const REVERT_FIELDS = ['date', 'detail', 'amount', 'payment_method', 'budget_category', 'sub_category', 'event_id'];
 export function changedFrom(s, original) {
   return !!original && REVERT_FIELDS.some(k => (s[k] ?? '') !== (original[k] ?? ''));
 }
@@ -95,10 +96,11 @@ function EditFields({ s, onPatch }) {
  * s.aiNote가 있으면(사진 목록) AI가 그 결제에서 확실하지 않다고 남긴 메모를 보인다.
  * needsFix(이유 글)가 있으면 '수정 필요'를 굵게 드러내고, 바로 고치기를 열 수 있게 한다.
  * badge가 있으면(사진 목록의 '수정 권장', I-065) 제목 앞에 붙이고, children은 분류 후보 아래에 보인다.
+ * events(pickableEvents)를 주면 원화 결제의 일정도 고른다 (I-067).
  */
 export default function SuggestionItem({
   db, item, methods, subtitle, onToggle, onPatch, onFillForm, onRevert, editable = false, canCheck, needsFix = '',
-  badge = '', children = null,
+  badge = '', events, children = null,
 }) {
   const [editing, setEditing] = useState(false);
   const s = item.s;
@@ -140,6 +142,12 @@ export default function SuggestionItem({
           />
           <SourceBadge source={s.sources.category} />
         </span>
+        {showsEventPicker(s, events) && (
+          <span className="tp-field">
+            <EventSelect db={db} s={s} events={events} onPatch={onPatch} />
+            {s.event_id && <SourceBadge source={s.sources.event} />}
+          </span>
+        )}
         {editable && (
           <button type="button" className="rs-btn-link tp-edit-toggle" aria-expanded={editing} onClick={() => setEditing(v => !v)}>
             {editing ? '고치기 닫기' : '고치기'}

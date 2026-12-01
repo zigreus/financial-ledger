@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  isSpokenPaymentWarning, isSuggestionComplete, normalizeName, samePaymentPhrase, suggestionName,
+  canPickEvent, isSpokenPaymentWarning, isSuggestionComplete, normalizeName, samePaymentPhrase, suggestionName,
 } from '../../services/receiptAssistant';
 import { isCarriedSubjectWarning } from '../../services/textEntry';
 import { formatAmount } from '../../services/formulaEvaluator';
@@ -122,6 +122,13 @@ export function recordPick(item, patch) {
     if ((patch.detail || '') === from) delete picks.detail;
     else picks.detail = { from, to: patch.detail || '' };
   }
+  // 일정 (I-067) — 처음 일정으로 돌아왔으면 고른 것이 아니다
+  if ('event_id' in patch) {
+    const from = picks.event ? picks.event.from : (item.s.event_id || null);
+    const to = patch.event_id || null;
+    if (to === from) delete picks.event;
+    else picks.event = { from, to, title: to ? patch.eventTitle || '' : '' };
+  }
   return picks;
 }
 
@@ -153,6 +160,14 @@ function applyPicks(s, picks) {
   if (detail && (s.detail || '') === detail.from) {
     out.detail = detail.to;
     delete out.sources.detail;
+  }
+  // 일정 — 새로 정리한 것이 고르기 전 그대로이거나 일정이 없으면 고른 일정(원화 결제만, I-067)
+  const ev = picks.event;
+  if (ev && canPickEvent(s) && (!s.event_id || s.event_id === ev.from)) {
+    out.event_id = ev.to;
+    out.eventTitle = ev.title;
+    out.eventPicked = true;
+    delete out.sources.event;
   }
   return out;
 }
