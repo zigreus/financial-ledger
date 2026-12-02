@@ -37,14 +37,16 @@ const ORDINALS = ['', '첫째', '둘째', '셋째', '넷째', '다섯째'];
 
 // ── 날짜 번호 (UTC 날 수 — 서머타임 영향 없음) ─────────────────────
 const DAY_MS = 86400000;
-const dnOf = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / DAY_MS);
+// Date.UTC는 0~99년을 1900년대로 읽는다 — 날짜 칸에 연도를 한 자씩 치는 동안('0002-12-10') 날짜가 튀지 않게 setUTCFullYear로
+const utcDate = (y, m, d) => { const t = new Date(0); t.setUTCFullYear(y, m - 1, d); return t; };
+const dnOf = (y, m, d) => Math.round(utcDate(y, m, d).getTime() / DAY_MS);
 const dn = (s) => { const [y, m, d] = String(s).split('-').map(Number); return dnOf(y, m, d); };
 function strOf(n) {
   const d = new Date(n * DAY_MS);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  return `${String(d.getUTCFullYear()).padStart(4, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 const dowOf = n => (((n + 4) % 7) + 7) % 7; // 1970-01-01은 목요일
-const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const daysIn = (y, m) => utcDate(y, m + 1, 0).getUTCDate();
 const partsOf = s => String(s).split('-').map(Number);
 
 /** 두 날짜 사이 날 수 (b - a) */

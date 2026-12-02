@@ -36,7 +36,7 @@ import { categoryColor, categoryColorAlpha } from '../common/categoryColor';
 import { makeEventColorer, guessEventType, isHexColor } from '../common/eventColor';
 import { downloadBlob } from '../common/download';
 import { EVENT_COLOR_PRESETS } from '../../data/eventKinds';
-import { todayStr, addMonths, ymd } from '../../services/dateUtils';
+import { todayStr, addMonths, ymd, isValidDateStr } from '../../services/dateUtils';
 import {
   describeRepeat, repeatRuleError, serializeRepeatRule, sameRepeatPositions, periodStart, parseRepeatRule, daysBetween, shiftDate,
 } from '../../services/eventRepeat';
@@ -58,6 +58,24 @@ function eventDateRange(ev) {
   if (!ev.date_from) return '날짜 미정';
   if (!ev.date_to || ev.date_to === ev.date_from) return formatDateKo(ev.date_from);
   return `${formatDateKo(ev.date_from)} ~ ${formatDateKo(ev.date_to)}`;
+}
+
+/** 일정 기간(일수) — 둘 다 맞는 날짜이고 끝이 시작보다 앞이 아닐 때만, 아니면 null */
+export function eventSpanDays(from, to) {
+  return isValidDateStr(from) && isValidDateStr(to) && to >= from ? daysBetween(from, to) : null;
+}
+
+/**
+ * 시작일을 바꿀 때의 종료일 (I-071) — 비어 있으면 시작일과 같은 날로, 있으면 기간(span 일수)을 지켜 옮긴다.
+ * 기간을 모르면(종료일만 먼저 골랐거나 예전에 뒤바뀌어 저장됨) 종료일 그대로, 새 시작일보다 앞이면 시작일로.
+ * 시작일이 아직 맞는 날짜가 아니면(지웠거나 연도를 치는 중) 종료일은 그대로 — 다만 지웠는데 하루짜리였으면 함께 비운다.
+ * span은 입력 창이 마지막으로 맞았던 기간을 들고 있다 — 연도를 한 자씩 치는 동안(0002 → 0020 → 0202 → 2027) 기간이 사라지지 않게
+ */
+export function endDateForStart(newFrom, oldFrom, oldTo, span) {
+  if (!isValidDateStr(newFrom)) return !newFrom && oldTo === oldFrom ? '' : oldTo;
+  if (!oldTo) return newFrom;
+  if (span !== null && span !== undefined) return shiftDate(newFrom, span);
+  return oldTo >= newFrom ? oldTo : newFrom;
 }
 
 /** 반복 일정의 설명 — 반복이 아니면 '' (반복 일정 자체의 시작일로 읽는다) */
@@ -155,13 +173,16 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
           exchange_rate: c.exchange_rate ? String(c.exchange_rate) : '',
         })),
         repeat:     repeatStateFromRule(editingEvent.repeat_rule, editingEvent.date_from || ''),
+        span:       eventSpanDays(editingEvent.date_from || '', editingEvent.date_to || ''), // 저장하지 않는 칸 — 시작일을 옮길 때 지킬 기간(I-071)
       };
     }
     return {
       ...EMPTY_FORM,
       date_from: initialDateFrom || '',
+      date_to: initialDateFrom || '', // 날짜를 눌러 열었으면 하루짜리로 (I-071)
       countries: [],
       repeat: null,
+      span: initialDateFrom ? 0 : null,
     };
   });
   const [saving, setSaving] = useState(false);
@@ -195,8 +216,22 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
     });
   }
 
+  // 시작일을 고르면 종료일이 따라온다 (I-071) — span: 마지막으로 맞았던 기간(일수), 저장하지 않는 칸
   function handleDateFromChange(value) {
-    setForm(f => ({ ...f, date_from: value, repeat: followStartDate(f.repeat, f.date_from, value) }));
+    setForm((f) => {
+      const date_to = endDateForStart(value, f.date_from, f.date_to, f.span);
+      return {
+        ...f,
+        date_from: value,
+        date_to,
+        span: eventSpanDays(value, date_to) ?? f.span,
+        repeat: followStartDate(f.repeat, f.date_from, value),
+      };
+    });
+  }
+
+  function handleDateToChange(value) {
+    setForm(f => ({ ...f, date_to: value, span: eventSpanDays(f.date_from, value) ?? (value ? f.span : null) }));
   }
 
   function handleRepeatChange(repeat) {
@@ -435,7 +470,7 @@ export function EventForm({ db, editingEvent, initialDateFrom, onSave, onDelete,
             </div>
             <div className="cv-form-field" style={{ flex: 1 }}>
               <label className="cv-form-label">종료일</label>
-              <input type="date" className="cv-form-input" value={form.date_to} min={form.date_from || undefined} onChange={e => setField('date_to', e.target.value)} />
+              <input type="date" className="cv-form-input" value={form.date_to} min={form.date_from || undefined} onChange={e => handleDateToChange(e.target.value)} />
             </div>
           </div>
 
