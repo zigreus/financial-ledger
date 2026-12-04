@@ -151,23 +151,31 @@ describe('정리 결과', () => {
     expect(eur).toMatchObject({ amount: 15000, event_id: null, warnings: ['EUR 여행 일정이 없어 원화 금액만 기록됩니다'] });
   });
 
-  test('말한 날짜가 앞날짜·없는 날짜라 오늘로 넣으면 그렇다고 알린다 (I-022 — 예약을 오늘 거래로 바로 넣지 않게)', async () => {
+  test('말한 앞날짜(예정·예약)는 1년 안이면 그 날짜로 넣는다 — 없는 날짜·1년 넘는 앞날만 오늘로 넣고 알린다 (B-102, I-022)', async () => {
     analyzeWithAI.mockResolvedValueOnce({
       entries: [
         entry({ detail: '미용실', amount: 30000, date: '2026-11-20' }),
         entry({ detail: '김밥', amount: 4000, date: '2026-02-30' }),
         entry({ detail: '점심', amount: 9000, date: '2026-11-07' }),
         entry({ detail: '커피', amount: 2000 }),
+        entry({ detail: '보험', amount: 50000, date: addDays(TODAY, 366) }),
+        entry({ detail: '적금', amount: 100000, date: addDays(TODAY, 367) }),
       ],
       question: '',
     });
-    const list = await parse(makeDb(), '다음 주 미용실 3만원, 김밥 4천원, 어제 점심 9천원, 커피 2천원');
-    expect(list.map(s => [s.date, s.warnings])).toEqual([
-      [TODAY, ['말한 날짜(2026-11-20)를 쓸 수 없어 오늘로 넣었습니다']],
-      [TODAY, ['말한 날짜(2026-02-30)를 쓸 수 없어 오늘로 넣었습니다']],
-      ['2026-11-07', []],
-      [TODAY, []],
+    const list = await parse(makeDb(), '다음 주 미용실 3만원 예정, 김밥 4천원, 어제 점심 9천원, 커피 2천원, 내년 보험, 적금');
+    const far = addDays(TODAY, 367);
+    expect(list.map(s => [s.date, s.sources.date, s.warnings])).toEqual([
+      ['2026-11-20', 'text', []],
+      [TODAY, 'today', ['말한 날짜(2026-02-30)를 쓸 수 없어 오늘로 넣었습니다']],
+      ['2026-11-07', 'text', []],
+      [TODAY, 'today', []],
+      [addDays(TODAY, 366), 'text', []],
+      [TODAY, 'today', [`말한 날짜(${far})를 쓸 수 없어 오늘로 넣었습니다`]],
     ]);
+    // 앞날·해를 말하지 않은 월/일을 어떻게 셀지 지시문에 적는다
+    expect(sentPrompt()).toContain('앞날(예정·예약)을 말했으면 그 날짜 그대로 넣는다');
+    expect(sentPrompt()).toContain('해를 말하지 않은 월/일은 그 날 중 오늘과 가장 가까운 날로 본다');
   });
 
   test('네트워크·키 오류는 되묻기로 바꾸지 않고 그대로 전한다', async () => {

@@ -302,9 +302,12 @@ function matchIn(patterns, names) {
 // 로컬 날짜 도우미는 dateUtils에 있다 — 다른 모듈이 이 이름으로 가져다 쓰므로 그대로 내보낸다
 export { isValidDate, addDays };
 
-/** 읽은 날짜가 올바르고 미래(하루 넘게)가 아니면 그 날짜, 아니면 오늘 */
-export function resolveDate(raw, today, readSource) {
-  if (isValidDate(raw) && raw <= addDays(today, 1)) return { date: raw, source: readSource };
+/**
+ * 읽은 날짜가 올바르고 aheadDays(기본 하루)보다 앞날이 아니면 그 날짜, 아니면 오늘.
+ * 영수증·카드 문자의 앞날짜는 잘못 읽은 것이라 하루까지만, 말로 입력은 사용자가 말한 예정·예약이라 더 멀리까지 받는다 (B-102)
+ */
+export function resolveDate(raw, today, readSource, aheadDays = 1) {
+  if (isValidDate(raw) && raw <= addDays(today, aheadDays)) return { date: raw, source: readSource };
   return { date: today, source: 'today' };
 }
 

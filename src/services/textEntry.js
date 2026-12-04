@@ -63,6 +63,8 @@ const MAX_FOLLOW_UPS = 6;
 const MAX_TURN_LENGTH = 500;
 
 const clip = s => String(s || '').trim().slice(0, MAX_TURN_LENGTH);
+// 말한 앞날짜(예정·예약)는 이만큼 앞까지 받는다 — 그보다 먼 날은 해를 잘못 짚은 것으로 보고 오늘로 넣고 알린다 (B-102)
+const SPOKEN_AHEAD_DAYS = 366;
 
 /** 덧붙인 말 목록을 고른다 — 덧붙인 말이 빈 것은 버리고, 너무 많으면 첫 것과 최근 것만 남긴다 */
 export function cleanFollowUps(followUps) {
@@ -154,7 +156,7 @@ export function buildTextPrompt(db, text, today = todayStr(), followUps = [], ev
     '- 한 문장에 여러 건이 있으면 각각 나눈다. "둘 다 현금"처럼 묶어 말한 건 각 건에 적용한다.',
     '- 앞에서 한 번 말한 대상·용도·가게와 날짜는 다른 것을 말하기 전까지 뒤에 금액만 말한 건에도 이어진다. 그 건들의 merchant·detail·category도 똑같이 채운다 (예: "아버지 23일 5000, 25일 7000, 8000" → 세 건 모두 아버지, 7000·8000은 25일).',
     '- 금액만 늘어놓은 끝에 "N건"이라고 했고 N이 늘어놓은 금액의 수와 같으면 그 금액들이 N건이다 ("25일 7000, 8000 2건" → 7000 한 건과 8000 한 건). 금액 하나에 붙은 "5000원 2건"은 같은 금액 두 건이다.',
-    '- 날짜는 오늘 기준으로 계산한다: 어제, 그저께, 지난주 금요일, 3일 전, 11/3 등. 날짜 말이 없으면 빈 문자열.',
+    '- 날짜는 오늘 기준으로 계산한다: 어제, 그저께, 지난주 금요일, 3일 전, 11/3, 모레, 다음 주 화요일 등. 앞날(예정·예약)을 말했으면 그 날짜 그대로 넣는다. 해를 말하지 않은 월/일은 그 날 중 오늘과 가장 가까운 날로 본다. 날짜 말이 없으면 빈 문자열.',
     '- 금액: 9천원=9000, 1만2천원=12000, 만오천=15000, 4.5만=45000.',
     '- 금액을 말하지 않은 건도 빼지 말고 amount=0으로 넣는다. 빠진 정보는 앱이 사용자에게 다시 묻는다.',
     '- 외화 결제에 원화 금액도 말하면(덧붙인 말 포함) amount·currency는 외화 그대로 두고 krw_amount에 원화 금액을 넣는다.',
@@ -405,7 +407,7 @@ function spokenPayment(e, spokenText) {
 export function buildTextSuggestion(db, e, today = todayStr(), {
   spokenText, foundPayment = '', carriedPayment = '', events,
 } = {}) {
-  const { date, source: dateSource } = resolveDate(e.date, today, 'text');
+  const { date, source: dateSource } = resolveDate(e.date, today, 'text', SPOKEN_AHEAD_DAYS);
   const told = spokenEvent(events, e.event_id);
   // 외화는 그 통화의 여행 일정 — 말한 일정이 그 통화의 여행이면 그것을 먼저(같은 통화의 여행이 여럿일 때)
   const money = withSpokenKrw(resolveAmount(db, { total: e.amount, currency: e.currency, date, preferEventId: told?.id }), e.krw_amount);
@@ -441,7 +443,8 @@ export function buildTextSuggestion(db, e, today = todayStr(), {
   if (event) sources.event = event.source;
   if (pay.source) sources.payment_method = pay.source;
 
-  // 말한 날짜를 쓸 수 없으면(앞날짜·없는 날짜) 오늘로 넣되 알린다 — 예약·예정을 오늘 거래로 조용히 넣지 않게 (I-022)
+  // 말한 날짜를 쓸 수 없으면(없는 날짜·1년 넘는 앞날) 오늘로 넣되 알린다 — 조용히 오늘 거래로 넣지 않게 (I-022).
+  // 1년 안의 앞날(예정·예약)은 말한 날짜 그대로 넣는다 — 앞날짜 거래는 바로 넣지 않고 확인받는다(quickEntry, B-102)
   const warnings = [...money.warnings];
   if (pay.warning) warnings.push(pay.warning);
   const spokenDate = String(e.date || '').trim();
