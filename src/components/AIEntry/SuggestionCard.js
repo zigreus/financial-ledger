@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   SOURCE_LABEL, ALTERNATIVE_LABEL, alternativePatch, canPickEvent, categoryPaths, eventPatch, normalizeName, otherAlternatives,
+  pendingNewSub,
 } from '../../services/receiptAssistant';
 import { getCalendarEvents } from '../../services/dbManager';
 import { formatAmount } from '../../services/formulaEvaluator';
@@ -60,6 +61,12 @@ export function amountText(s) {
   return s.amount !== null ? `${formatAmount(s.amount)}원` : '읽지 못함';
 }
 
+/** 고른 세부카테고리가 아직 없으면(새로 만들기 후보를 골랐다, I-073) — 넣을 때 만든다고 알린다 */
+export function newSubHint(db, s) {
+  const pending = db ? pendingNewSub(db, s) : null;
+  return pending ? `넣을 때 세부카테고리 '${pending.sub}'을(를) 새로 만들어요` : '';
+}
+
 /** 말로 입력에서 말한 결제수단 표현이 고른 이름과 다를 때 보인다 — '현대카드'라고 했는데 목록 표기가 '현대카드M'이거나 못 맞췄을 때 */
 function saidPaymentHint(s) {
   const said = String(s.paymentSaid || '').trim();
@@ -75,7 +82,8 @@ const detailChanges = (s, o) => 'detail' in alternativePatch(s, o) && (o.detail 
 
 /**
  * 다른 후보(예전 기록·AI 추천·2순위·처음 추천) — 덮지 않고 보여 주고, onUse가 있으면 '이걸로'로 고른다 (I-062).
- * 지금 분류와 같은 후보는 보이지 않는다(목록에서 직접 같은 것을 골랐을 때 포함). 세부내역은 고르면 바뀔 때만 함께 보인다
+ * 지금 분류와 같은 후보는 보이지 않는다(목록에서 직접 같은 것을 골랐을 때 포함). 세부내역은 고르면 바뀔 때만 함께 보인다.
+ * AI가 권한 새 세부카테고리(new)도 '이걸로' — 고르기만 하고, 그 거래를 넣을 때 만든다(pendingNewSub, I-073)
  */
 export function Alternatives({ s, onUse }) {
   const list = otherAlternatives(s);
@@ -98,7 +106,7 @@ export function Alternatives({ s, onUse }) {
 
 /**
  * 추천 한 건의 항목별 내용과 근거.
- * amountSource: 금액 근거 (영수증/입력한 말/카드 내역)
+ * amountSource: 금액 근거 (영수증/입력한 말/카드 내역) — 원화를 오늘 환율로 셌으면(sources.amount) 그것 (I-072)
  * onUseAlternative(후보): 다른 후보로 바꾸기 — 주면 '이걸로' 버튼이 보인다
  * onPatch(고친 값)·db·methods(결제수단 목록)를 주면 결제수단·카테고리를 그 자리에서 고른다 —
  * 한 건 화면의 '이대로 넣기'가 입력 창 없이 넣을 수 있게 (I-066).
@@ -147,7 +155,7 @@ export default function SuggestionDetails({ suggestion: s, amountSource = 'recei
           label="금액"
           value={amountText(s)}
           missing={s.amount === null}
-          source={s.amount !== null || s.foreignAmount !== null ? amountSource : null}
+          source={sources.amount || (s.amount !== null || s.foreignAmount !== null ? amountSource : null)}
           hint={s.foreignAmount !== null && s.rate > 0 ? `1 ${s.currency} = ${Math.round(s.rate * 100) / 100}원` : ''}
         />
         {editable && showsEventPicker(s, events) ? (
@@ -173,6 +181,7 @@ export default function SuggestionDetails({ suggestion: s, amountSource = 'recei
           missing={!s.budget_category}
           control={categorySelect}
           source={sources.category}
+          hint={newSubHint(db, s)}
         />
       </div>
 

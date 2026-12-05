@@ -18,11 +18,13 @@
 import { analyzeWithAI, AIError } from './aiClient';
 import {
   buildDataContext, buildSuggestion, isPaymentGateway, normalizeName, resolveDate, CATEGORY_ALT_DESCRIPTION, CATEGORY_ALT_RULE,
+  CATEGORY_NEW_DESCRIPTION, CATEGORY_NEW_RULE,
 } from './receiptAssistant';
 import { getTransactions, hasForeignAmount } from './dbManager';
 import { namesMatch } from './cardSms';
 import { cleanFollowUps } from './textEntry';
 import { todayStr, addDays, parseDateStr } from './dateUtils';
+import { withTodayRates, RATE_PROGRESS } from './exchangeRates';
 import {
   merchantInfo, merchantLevel, findCombination, GENERIC_HEADS, SAME,
 } from './paymentMatch';
@@ -40,6 +42,7 @@ const ENTRY = {
     payment_method: { type: 'string', description: '결제수단 목록 중 하나, 판단이 어려우면 "모름"' },
     category: { type: 'string', description: '"카테고리 > 세부카테고리" 목록 중 하나, 판단이 어려우면 "모름"' },
     category_alt: { type: 'string', description: CATEGORY_ALT_DESCRIPTION },
+    category_new: { type: 'string', description: CATEGORY_NEW_DESCRIPTION },
     detail: {
       type: 'string',
       description: '가계부 세부내역에 쓸 짧은 이름 — 가게 이름(입력 습관에 같은 가게가 있으면 그 표기 그대로). 가게가 간편결제 이름뿐이고 산 상품이 보이면 무엇인지 알 수 있는 짧은 상품 이름',
@@ -64,7 +67,7 @@ const ENTRY = {
     },
   },
   required: ['date', 'merchant', 'total', 'currency', 'is_cancel', 'installment', 'payment_hint', 'payment_method',
-    'category', 'category_alt', 'detail', 'items', 'confidence', 'note', 'needs_fix'],
+    'category', 'category_alt', 'category_new', 'detail', 'items', 'confidence', 'note', 'needs_fix'],
 };
 
 const SCHEMA = {
@@ -124,6 +127,7 @@ export function buildPhotoPrompt(db, { photos = 1, today = todayStr(), notes = [
     '- payment_method·category는 위 목록의 표기 그대로, 애매하면 "모름". 카드 이름이 결제수단 목록의 하나와 같은 카드로 보이면 그 결제수단.',
     '- 간편결제로 낸 결제에 연결한 카드가 보이지 않으면 payment_hint는 보이는 간편결제 이름(없으면 빈 문자열), payment_method는 결제수단 목록에 그 간편결제 자체가 있으면 그것, 없으면 "모름" — 입력 습관으로 카드를 짐작하지 않는다.',
     CATEGORY_ALT_RULE,
+    CATEGORY_NEW_RULE,
     '- detail은 입력 습관에 같은 가게가 있으면 그 표기를 그대로, 없으면 짧은 상호명. 카테고리 이름을 되풀이할 뿐이면 빈 문자열.',
     '- 가게가 간편결제 이름뿐이고 산 상품이 보이면 detail은 무엇인지 알 수 있는 짧은 상품 이름 (예: "코튼 순면 호텔 수건 40수 150g 10장 세트" → "수건", 상품이 여럿이면 "수건 외 2개"), category는 그 상품으로 고른다. 간편결제 이름으로 적힌 예전 기록은 다른 가게·다른 물건이라 따르지 않는다.',
     '- 결제마다 note에 확실하지 않은 점을 한 줄로 — 짐작한 값이 있으면 무엇을 왜 짐작했는지. 확실하면 빈 문자열. 사진 전체에 해당하는 점은 맨 위 note에만.',
@@ -160,7 +164,12 @@ export async function analyzePhotos({ db, ai, parts, photos = 1, notes = [], sig
   if (raw && raw.is_payment === false) {
     throw new AIError('영수증이나 결제 내역으로 보이지 않습니다 — 잘 보이게 다시 찍어 주세요', 'parse');
   }
-  return buildPhotoSuggestions(db, raw || {}, { today, promptText: cleanPhotoNotes(notes).join('\n') });
+  const promptText = cleanPhotoNotes(notes).join('\n');
+  // 외화 결제의 원화를 구할 환율이 없으면 오늘 환율을 받아 한 번 더 맞춘다 (I-072)
+  return withTodayRates(
+    fxRates => buildPhotoSuggestions(db, raw || {}, { today, promptText, fxRates }),
+    { signal, listOf: r => r.suggestions, onFetch: () => onProgress?.(RATE_PROGRESS) },
+  );
 }
 
 // 간편결제·결제대행 이름인지 — receiptAssistant에 있다 (분류도 같은 목록으로 거른다, B-099)
@@ -216,8 +225,9 @@ const sameMerchant = (a, b) => {
  *  - suggestions: buildSuggestion 결과에 duplicateOf·batchDuplicate·pairedCancel을 붙인 것(원래 순서)
  *  - cancels: [{ date, merchant, amount, currency, paired }] — paired: 같은 묶음의 결제와 짝이 맞음
  * 결제 건 칸(entries)이 아예 없으면 오류 — 0건이면 "넣을 것 없음"으로 잘못 보인다.
+ * fxRates: 오늘 환율 — 외화 결제의 원화를 구할 환율이 없을 때만 쓴다(resolveAmount, I-072)
  */
-export function buildPhotoSuggestions(db, raw, { today = todayStr(), promptText = '' } = {}) {
+export function buildPhotoSuggestions(db, raw, { today = todayStr(), promptText = '', fxRates = null } = {}) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.entries)) {
     throw new AIError('사진 내용을 읽지 못했습니다 — 다시 시도해 주세요', 'parse');
   }
@@ -242,7 +252,7 @@ export function buildPhotoSuggestions(db, raw, { today = todayStr(), promptText 
 
   const suggestions = approvals.map(e => {
     const entryNote = String(e.note || '').trim();
-    const s = buildSuggestion(db, { ...e, note: '' }, { today, promptText });
+    const s = buildSuggestion(db, { ...e, note: '' }, { today, promptText, fxRates });
     // 할부 결제 — 가계부에 달마다 나눠 적었을 수 있어 금액이 달라도 고치기를 미리 고르지 않는다 (I-065)
     s.installment = String(e.installment || '').trim();
     const fixes = fixesFor(e, s, today);

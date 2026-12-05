@@ -89,6 +89,7 @@ export default defineConfig(({ command }) => ({
     globals: true,
     environment: 'node', // 화면 테스트는 파일 맨 위 @vitest-environment jsdom
     include: ['src/**/*.test.js'],
+    setupFiles: ['src/setupTests.js'], // 바깥 환율 자료에 닿지 않게 (I-072)
     css: false,
   },
 }));

@@ -11,7 +11,7 @@ const QUICK_DATES = [['오늘', 0], ['어제', -1], ['그제', -2]];
  */
 export default function BasicFields({
   form, onChange, onCategoryChange, onEventChange,
-  paymentMethods, budgetCategories, subCategories, calendarEvents, eventTypeMap,
+  paymentMethods, budgetCategories, subCategories, calendarEvents, eventTypeMap, newSub = null,
 }) {
   return (
     <>
@@ -95,9 +95,12 @@ export default function BasicFields({
             {subCategories.map(s => (
               <option key={s} value={s}>{s}</option>
             ))}
-            {/* 숨긴 세부카테고리를 가진 거래를 수정할 때 값이 그대로 보이게 (B-043) */}
+            {/* 숨긴 세부카테고리를 가진 거래를 수정할 때 값이 그대로 보이게 (B-043).
+                AI 입력에서 고른 새 세부카테고리는 저장할 때 만든다 (I-073) */}
             {form.sub_category && !subCategories.includes(form.sub_category) && (
-              <option value={form.sub_category}>{form.sub_category} (숨김)</option>
+              <option value={form.sub_category}>
+                {form.sub_category} ({newSub && newSub.cat === form.budget_category && newSub.sub === form.sub_category ? '저장할 때 새로 만듦' : '숨김'})
+              </option>
             )}
           </select>
         </div>

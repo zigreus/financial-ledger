@@ -177,6 +177,29 @@ export function addSubCategory(db, budgetCategory, name) {
   db.run('INSERT INTO sub_categories (budget_category, name, sort_order, is_hidden) VALUES (?, ?, ?, 0)', [budgetCategory, name.trim(), nextSort]);
 }
 
+/**
+ * 세부카테고리를 쓸 수 있게 한다 — 없으면 만들고, 숨긴 것이면 다시 보이게 한다.
+ * AI 입력이 권한 새 세부카테고리를 사용자가 '만들어 고르기'로 고를 때 (I-073). 바꿨으면 true
+ */
+export function ensureSubCategory(db, budgetCategory, name) {
+  const sub = String(name || '').trim();
+  if (!budgetCategory || !sub) throw new Error('Both category and name are required');
+  const found = getAllSubCategories(db, budgetCategory).find(x => x.name === sub);
+  if (found && !found.is_hidden) return false;
+  if (found) db.run('UPDATE sub_categories SET is_hidden = 0 WHERE id = ?', [found.id]);
+  else addSubCategory(db, budgetCategory, sub);
+  return true;
+}
+
+/**
+ * 거래 한 건을 넣는다 — AI 입력에서 고른 새 세부카테고리(new_sub_category, I-073)면 그 세부카테고리를 먼저 만든다.
+ * 부르는 쪽이 거래들과 함께 한 트랜잭션으로 감싼다 — 고르기만 하고 넣지 않으면 세부카테고리도 남지 않는다. 새 거래 번호
+ */
+export function addTransactionRow(db, row) {
+  if (row.new_sub_category) ensureSubCategory(db, row.budget_category, row.sub_category);
+  return addTransaction(db, row);
+}
+
 // ── 첫 실행 기본값 (ROADMAP F-3, I-019) ─────────────────────────
 
 export const STARTER_NAME_MAX = 20;

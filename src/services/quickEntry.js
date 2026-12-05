@@ -43,6 +43,7 @@ const CATEGORY_REASON = {
   guess: '분류를 예전 기록으로 채웠어요 — 맞는지 확인해 주세요',
   unsure: 'AI가 분류를 헷갈렸어요 — 골라 주세요',
   notSame: '예전 기록과 같은 거래인지 확인해 주세요',
+  newSub: '맞는 세부카테고리가 없어 새로 만들기를 권해요 — 골라 주세요', // I-073
 };
 const CATEGORY_REASONS = new Set(Object.values(CATEGORY_REASON));
 
@@ -220,6 +221,8 @@ export function familiarity(db, s, kind, { said, others } = {}) {
   if (s.categoryGuess) return no(CATEGORY_REASON.guess);
   // AI가 헷갈려 2순위를 줬으면 고르게 한다
   if ((s.alternatives || []).some(o => o.kind === 'second')) return no(CATEGORY_REASON.unsure);
+  // AI가 꼭 맞는 세부카테고리가 없다며 새로 만들기를 권했으면 고르게 한다 (I-073)
+  if ((s.alternatives || []).some(o => o.kind === 'new')) return no(CATEGORY_REASON.newSub);
   // 분류는 예전 기록과 같지만 산 것까지 말해 예전의 그 거래와 같은지 모른다 ('스타벅스 아메리카노' ↔ 예전 '스타벅스')
   if (!(Number(s.historyCount) > 0)) return no(CATEGORY_REASON.notSame);
   if (Number(s.historyCount) < FAMILIAR_MIN_COUNT) return no('아직 자주 넣던 곳이 아니에요');

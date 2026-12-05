@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { isSuggestionComplete, isSpokenPaymentWarning, alternativePatch } from '../../services/receiptAssistant';
+import { isSuggestionComplete, isSpokenPaymentWarning, alternativePatch, TODAY_RATE_WARNING } from '../../services/receiptAssistant';
 import { isCarriedSubjectWarning } from '../../services/textEntry';
 import { evaluateFormula, isIncompleteFormula } from '../../services/formulaEvaluator';
 import { isValidDateStr } from '../../services/dateUtils';
 import AmountInput from '../common/AmountInput';
 import {
-  SourceBadge, amountText, categoryText, CategoryPathSelect, splitCategoryPath, Alternatives, EventSelect, showsEventPicker,
+  SourceBadge, amountText, categoryText, CategoryPathSelect, splitCategoryPath, Alternatives, EventSelect, showsEventPicker, newSubHint,
 } from './SuggestionCard';
 import './AIEntry.css';
 
@@ -24,6 +24,12 @@ export function patchListItem(it, patch) {
   if ('date' in patch) delete s.sources.date;
   if ('detail' in patch) delete s.sources.detail;
   if ('event_id' in patch) delete s.sources.event; // 일정을 직접 골랐다 (I-067)
+  // 오늘 환율로 센 원화를 직접 고쳤으면 그 표시·알림을 지우고, 환율도 고친 원화에 맞춘다 (I-072)
+  if ('amount' in patch && patch.amount !== null && it.s.sources?.amount === 'fx') {
+    delete s.sources.amount;
+    if (s.warnings) s.warnings = s.warnings.filter(w => w !== TODAY_RATE_WARNING);
+    if (Number(s.foreignAmount) > 0) s.rate = Math.round((Number(patch.amount) / Number(s.foreignAmount)) * 100) / 100;
+  }
   return { ...it, s, checked: isSuggestionComplete(s) ? (it.checked || !isSuggestionComplete(it.s)) : false };
 }
 
@@ -161,6 +167,7 @@ export default function SuggestionItem({
       </div>
 
       <Alternatives s={s} onUse={o => onPatch(alternativePatch(s, o))} />
+      {newSubHint(db, s) && <div className="tp-item-missing">{newSubHint(db, s)}</div>}
 
       {children}
 

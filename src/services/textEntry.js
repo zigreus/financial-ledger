@@ -10,11 +10,13 @@
 import { analyzeWithAI, AIError } from './aiClient';
 import {
   buildDataContext, classify, isTripEvent, normalizeName, paymentMatch, pickPaymentMethod, pickSpokenPayment, resolveAmount, resolveDate,
-  saidInText, suggestionName, CATEGORY_ALT_DESCRIPTION, CATEGORY_ALT_RULE, DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_DESCRIPTION, PAYMENT_SAID_RULE,
+  saidInText, suggestionName, CATEGORY_ALT_DESCRIPTION, CATEGORY_ALT_RULE, CATEGORY_NEW_DESCRIPTION, CATEGORY_NEW_RULE,
+  DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_DESCRIPTION, PAYMENT_SAID_RULE,
 } from './receiptAssistant';
 import { getBudgetCategories, getCalendarEvents, getCalendarEventTypes, getPaymentMethods } from './dbManager';
 import { today as todayStr } from './formulaEvaluator';
 import { addDays, parseDateStr } from './dateUtils';
+import { withTodayRates, RATE_PROGRESS } from './exchangeRates';
 
 const SCHEMA = {
   type: 'object',
@@ -36,9 +38,10 @@ const SCHEMA = {
           payment_said: { type: 'string', description: PAYMENT_SAID_DESCRIPTION },
           category: { type: 'string', description: '"카테고리 > 세부카테고리" 목록 중 하나, 판단 어려우면 "모름"' },
           category_alt: { type: 'string', description: CATEGORY_ALT_DESCRIPTION },
+          category_new: { type: 'string', description: CATEGORY_NEW_DESCRIPTION },
           event_id: { type: 'number', description: '사용자가 일정 목록의 일정에서 쓴 돈이라고 말했으면 그 번호, 아니면 0' },
         },
-        required: ['date', 'merchant', 'detail', 'amount', 'currency', 'krw_amount', 'payment_method', 'payment_mentioned', 'payment_said', 'category', 'category_alt', 'event_id'],
+        required: ['date', 'merchant', 'detail', 'amount', 'currency', 'krw_amount', 'payment_method', 'payment_mentioned', 'payment_said', 'category', 'category_alt', 'category_new', 'event_id'],
       },
     },
     question: {
@@ -164,6 +167,7 @@ export function buildTextPrompt(db, text, today = todayStr(), followUps = [], ev
     '- 결제수단을 말하지 않았으면 입력 습관으로 추정하되 payment_mentioned=false, payment_said는 빈 문자열.',
     '- 결제수단·카테고리는 위 목록의 표기 그대로, 애매하면 "모름".',
     CATEGORY_ALT_RULE,
+    CATEGORY_NEW_RULE,
     events.length
       ? '- 사용자가 일정 목록의 일정을 말했으면(일정 이름, 또는 "여행 가서"·"결혼식 때"처럼 그 일정임을 알 수 있는 말) 그 일정에서 쓴 건의 event_id에 번호를 넣는다. 말하지 않았으면 0 — 날짜가 일정 기간에 든다는 것만으로는 넣지 않는다.'
       : '- event_id는 0으로 둔다.',
@@ -239,7 +243,15 @@ export async function parseTextEntry({ db, ai, text, followUps = [], signal, onP
   // 한 건인데 AI가 결제수단을 말하지 않았다고 보면 — 글에 목록의 결제수단이 또렷이 있는지 앱이 한 번 더 본다 (B-096)
   const lone = list.length === 1 && !list[0].payment_mentioned && !String(list[0].payment_said || '').trim();
   const foundPayment = lone ? paymentWordIn(db, spokenText, list[0]) : '';
-  const build = (e, more) => buildTextSuggestion(db, e, today, { spokenText, foundPayment, events, ...more });
+  // 외화 결제의 원화를 구할 환율이 없으면 오늘 환율을 받아 한 번 더 정리한다 (I-072)
+  return withTodayRates(fxRates => buildEntries(db, list, today, { spokenText, foundPayment, events, fxRates }), {
+    signal, onFetch: () => onProgress?.(RATE_PROGRESS),
+  });
+}
+
+/** AI가 나눈 건들 → 추천 목록 (parseTextEntry) — 다른 건에서 말한 대상·결제수단을 잇는다 */
+function buildEntries(db, list, today, opts) {
+  const build = (e, more) => buildTextSuggestion(db, e, today, { ...opts, ...more });
   const first = list.map(e => build(e));
   // 여러 건 중 무엇인지 말하지 않은 건 — 다른 건에서 말한 대상을 잇는다('아버지 23일 5000, 25일 7000, 8000'의 뒤 두 건, B-101)
   const carried = carriedSubjects(db, list, first);
@@ -290,7 +302,9 @@ function carriedSubjects(db, list, built) {
     if (!open[i] || !name) return;
     const from = nearest(i, j => picked(list[j]) && nameOf(list[j]) === name);
     if (from !== undefined) {
-      out[i] = { raw: { ...e, category: list[from].category, category_alt: list[from].category_alt }, from, detail: false };
+      out[i] = {
+        raw: { ...e, category: list[from].category, category_alt: list[from].category_alt, category_new: list[from].category_new }, from, detail: false,
+      };
     }
   });
   const raws = list.map((e, i) => (out[i] ? out[i].raw : e));
@@ -303,7 +317,7 @@ function carriedSubjects(db, list, built) {
     const event = !(Number(e.event_id) > 0) && Number(d.event_id) > 0;
     out[i] = {
       raw: {
-        ...e, merchant: d.merchant, detail: d.detail, category: d.category, category_alt: d.category_alt,
+        ...e, merchant: d.merchant, detail: d.detail, category: d.category, category_alt: d.category_alt, category_new: d.category_new,
         event_id: event ? d.event_id : e.event_id,
       },
       from,
@@ -366,16 +380,17 @@ function paymentWordIn(db, text, e) {
 }
 
 /**
- * 외화 결제인데 환율·여행 일정이 없어 원화를 못 구했을 때, 사용자가 말한 원화 금액을 쓴다.
+ * 외화 결제인데 환율·여행 일정이 없어 원화를 못 구했을 때(오늘 환율로 셌을 때도 — I-072), 사용자가 말한 원화 금액을 쓴다.
  * 외화 금액·여행 일정은 그대로 두어 외화 기록과 여행 연결이 남는다.
  */
 function withSpokenKrw(money, krwAmount) {
   const krw = Number(krwAmount);
-  if (money.amount !== null || money.foreignAmount === null || !(krw > 0)) return money;
+  if ((money.amount !== null && !money.todayRate) || money.foreignAmount === null || !(krw > 0)) return money;
   const amount = Math.round(krw);
   return {
     ...money,
     amount,
+    todayRate: false,
     rate: money.foreignAmount > 0 ? Math.round((amount / money.foreignAmount) * 100) / 100 : 0,
     // 원화를 직접 입력하라는 안내는 지운다. 여행 일정이 없으면 외화는 기록되지 않는다는 것만 알린다
     warnings: money.event_id ? [] : [`${money.currency} 여행 일정이 없어 원화 금액만 기록됩니다`],
@@ -403,20 +418,25 @@ function spokenPayment(e, spokenText) {
  * events: 지시문에 보인 일정(eventChoices) — AI가 고른 일정(event_id)은 이 안에서만 받는다. 주지 않으면 일정을 고르지 않는다 (I-067).
  *   원화 결제에 붙인다 — 외화는 그 통화의 여행 일정으로 정하되(resolveAmount) 말한 일정이 그 통화의 여행이면 그것으로.
  *   여행 유형이면 분류도 여행 일정의 것처럼(classify) — 그 전 분류는 untripped로 남겨 일정을 풀면 되돌린다
+ * fxRates: 오늘 환율 — 외화 결제의 원화를 구할 환율이 없고 원화 금액도 말하지 않았을 때만 쓴다(resolveAmount, I-072)
  */
 export function buildTextSuggestion(db, e, today = todayStr(), {
-  spokenText, foundPayment = '', carriedPayment = '', events,
+  spokenText, foundPayment = '', carriedPayment = '', events, fxRates = null,
 } = {}) {
   const { date, source: dateSource } = resolveDate(e.date, today, 'text', SPOKEN_AHEAD_DAYS);
   const told = spokenEvent(events, e.event_id);
-  // 외화는 그 통화의 여행 일정 — 말한 일정이 그 통화의 여행이면 그것을 먼저(같은 통화의 여행이 여럿일 때)
-  const money = withSpokenKrw(resolveAmount(db, { total: e.amount, currency: e.currency, date, preferEventId: told?.id }), e.krw_amount);
+  // 외화는 그 통화의 여행 일정 — 말한 일정이 그 통화의 여행이면 그것을 먼저(같은 통화의 여행이 여럿일 때).
+  // 말한 원화 금액이 오늘 환율보다 먼저다(withSpokenKrw)
+  const money = withSpokenKrw(
+    resolveAmount(db, { total: e.amount, currency: e.currency, date, preferEventId: told?.id, fxRates }), e.krw_amount,
+  );
   const toldEvent = money.currency === 'KRW' ? told : null;
   const event = money.event_id ? { id: money.event_id, title: money.eventTitle, source: 'trip' }
     : toldEvent ? { id: toldEvent.id, title: toldEvent.title, source: 'text' } : null;
   const tripEventId = money.event_id || (toldEvent && isTripEvent(db, toldEvent) ? toldEvent.id : null);
   const classifyArgs = {
-    merchant: e.merchant, detail: e.detail, aiCategory: e.category, aiAltCategory: e.category_alt, readSource: 'text', promptText: spokenText,
+    merchant: e.merchant, detail: e.detail, aiCategory: e.category, aiAltCategory: e.category_alt, aiNewCategory: e.category_new,
+    readSource: 'text', promptText: spokenText,
   };
   const cls = classify(db, { ...classifyArgs, eventId: tripEventId });
   // 말한 여행 일정 때문에 여행 카테고리로 맞췄으면 그 전의 분류 — 결과 화면에서 일정을 풀면 되돌린다(eventPatch)
@@ -441,6 +461,7 @@ export function buildTextSuggestion(db, e, today = todayStr(), {
 
   const sources = { date: dateSource, ...cls.sources };
   if (event) sources.event = event.source;
+  if (money.todayRate) sources.amount = 'fx';
   if (pay.source) sources.payment_method = pay.source;
 
   // 말한 날짜를 쓸 수 없으면(없는 날짜·1년 넘는 앞날) 오늘로 넣되 알린다 — 조용히 오늘 거래로 넣지 않게 (I-022).

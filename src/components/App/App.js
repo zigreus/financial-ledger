@@ -14,7 +14,7 @@ import {
 } from './screens';
 import { runPlan, undoPlan, describeRun } from '../../services/aiCommand';
 import { ModalLoading } from '../common/lazyScreen';
-import { addTransaction, updateTransaction, correctTransaction, deleteTransaction, deleteTransactionsForUndo, restoreDeletedTransactions, getSplitGroupTransactions, runAccountAutoRegister, withTransaction, isBlankLedger, addedSnapshot, removeAddedTransactions } from '../../services/dbManager';
+import { addTransaction, addTransactionRow, updateTransaction, correctTransaction, deleteTransaction, deleteTransactionsForUndo, restoreDeletedTransactions, getSplitGroupTransactions, runAccountAutoRegister, withTransaction, isBlankLedger, addedSnapshot, removeAddedTransactions } from '../../services/dbManager';
 import { getAIConfig, clearAIKeys, activeAI } from '../../services/aiClient';
 import { setAISyncAccount, syncAISettings } from '../../services/aiSettingsSync';
 import useLedgerSync from '../../hooks/useLedgerSync';
@@ -675,7 +675,7 @@ function App() {
     const rows = inputRows.map(row => (row.member === undefined ? { ...row, member: resolveDeviceMember(target) } : row));
     if (!rows.length || !target) return null;
     const snapshots = [];
-    withTransaction(target, () => rows.forEach(row => snapshots.push(addedSnapshot(addTransaction(target, row), row))));
+    withTransaction(target, () => rows.forEach(row => snapshots.push(addedSnapshot(addTransactionRow(target, row), row))));
     if (done) closeEntry();
     let removed = null;
     const listeners = new Set();
@@ -704,7 +704,7 @@ function App() {
   const handleAdd = useCallback((txData, { keepOpen = false } = {}) => {
     // 분할 결제는 거래 2건으로 들어온다
     const rows = (Array.isArray(txData) ? txData : [txData]).map(withMember);
-    withTransaction(db, () => rows.forEach(row => addTransaction(db, row)));
+    withTransaction(db, () => rows.forEach(row => addTransactionRow(db, row)));
 
     // 연속 입력 중이면 폼을 열어둔 채 뒤에서 저장한다
     if (!keepOpen) {
@@ -726,7 +726,7 @@ function App() {
     if (!rows.length && !deleteIds.length && !updates.length) return;
     let fixed = 0;
     withTransaction(db, () => {
-      rows.forEach(row => addTransaction(db, row));
+      rows.forEach(row => addTransactionRow(db, row));
       deleteIds.forEach(id => deleteTransaction(db, id));
       updates.forEach((u) => { if (correctTransaction(db, u.id, u)) fixed += 1; });
     });

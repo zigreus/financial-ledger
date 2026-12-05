@@ -1,9 +1,13 @@
 // 사진으로 입력 (I-052) — 영수증 여러 장·카드 이용내역 캡처의 여러 결제를 한 번에 읽는다
 import initSqlJs from 'sql.js';
 import { createDatabase, addTransaction } from '../dbManager';
-import { buildPhotoSuggestions, buildPhotoPrompt, cleanPhotoNotes, markDuplicates, isPaymentGateway } from '../photoEntry';
+import { buildPhotoSuggestions, buildPhotoPrompt, cleanPhotoNotes, markDuplicates, isPaymentGateway, analyzePhotos } from '../photoEntry';
 import { todayStr, addDays } from '../dateUtils';
-import { otherAlternatives, CATEGORY_ALT_RULE, LOW_CONFIDENCE_WARNING } from '../receiptAssistant';
+import { otherAlternatives, CATEGORY_ALT_RULE, CATEGORY_NEW_RULE, LOW_CONFIDENCE_WARNING, TODAY_RATE_WARNING } from '../receiptAssistant';
+import { analyzeWithAI } from '../aiClient';
+import { clearRateCache } from '../exchangeRates';
+
+vi.mock('../aiClient', async (importOriginal) => ({ ...(await importOriginal()), analyzeWithAI: vi.fn() }));
 
 let SQL;
 beforeAll(async () => { SQL = await initSqlJs(); });
@@ -449,4 +453,40 @@ test('설명에 나온 가게의 예전 기록도 보내고, AI가 그 기록을
   const [s] = buildPhotoSuggestions(db, raw, { promptText: note }).suggestions;
   expect(s).toMatchObject({ detail: '다이소', budget_category: '교육', sub_category: '학용품', categoryGuess: false });
   expect(s.sources.category).toBe('ai');
+});
+
+test('외화 영수증인데 원화를 구할 환율이 없으면 오늘 환율로 센다 — 못 받으면 예전처럼 원화를 묻는다 (I-072)', async () => {
+  const db = makeDb();
+  const raw = {
+    is_payment: true, kind: 'receipt', note: '',
+    entries: [entry({ merchant: 'ローソン', total: 1200, currency: 'JPY' }), entry({ merchant: '김밥', total: 5000 })],
+  };
+  analyzeWithAI.mockResolvedValue(raw);
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ krw: { jpy: 0.12231523 } }) })));
+  try {
+    const { suggestions: [jpy, krw] } = await analyzePhotos({ db, ai: { provider: 'gemini', apiKey: 'k', model: 'm' }, parts: [] });
+    expect(jpy).toMatchObject({
+      amount: 9811, foreignAmount: 1200, rate: 8.175597, event_id: null,
+      warnings: [TODAY_RATE_WARNING, 'JPY 여행 일정이 없어 원화 금액만 기록됩니다'],
+    });
+    expect(jpy.sources.amount).toBe('fx');
+    expect(krw).toMatchObject({ amount: 5000, warnings: [] });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  // 연결이 없으면(테스트는 환율 자료에 닿지 않는다) 원화는 비워 두고 직접 넣게 한다
+  clearRateCache();
+  const { suggestions: [offline] } = await analyzePhotos({ db, ai: { provider: 'gemini', apiKey: 'k', model: 'm' }, parts: [] });
+  expect(offline).toMatchObject({ amount: null, foreignAmount: 1200, warnings: ['JPY 결제지만 이 통화의 여행 일정이 없습니다 — 원화 금액을 직접 입력하세요'] });
+});
+
+test('사진도 꼭 맞는 세부카테고리가 없으면 새로 만들 것을 권하고(category_new), 지시문에 그 규칙이 들어간다 (I-073)', () => {
+  const db = makeDb();
+  expect(buildPhotoPrompt(db, { photos: 1 })).toContain(CATEGORY_NEW_RULE);
+  const { suggestions: [s] } = buildPhotoSuggestions(db, {
+    is_payment: true, kind: 'receipt', note: '',
+    entries: [entry({ merchant: '셀프세차장', category: '교통 > 충전', category_new: '교통 > 세차' })],
+  });
+  expect(s).toMatchObject({ budget_category: '교통', sub_category: '충전' });
+  expect(otherAlternatives(s).map(o => [o.kind, o.budget_category, o.sub_category])).toEqual([['new', '교통', '세차']]);
 });

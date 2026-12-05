@@ -11,7 +11,7 @@
  * pickPaymentMethod, resolveAmount, suggestionToTransaction)를 함께 쓴다.
  */
 import {
-  getPaymentMethods, getBudgetCategories, getSubCategories,
+  getPaymentMethods, getBudgetCategories, getSubCategories, getAllSubCategories, STARTER_NAME_MAX,
   getDetailPatterns, getBlankDetailHabits, getAutoPaymentMethod, getDiscountRules, evaluateDiscountRule,
   getCalendarEvents, getCalendarEventTypes, getTripDefaultCategory, calendarEventExists,
 } from './dbManager';
@@ -33,6 +33,7 @@ export const SOURCE_LABEL = {
   carried: '추천', // 말로 입력에서 다른 건에 말한 결제수단을 이 건에도 (B-096)
   trip: '여행 일정',
   today: '오늘 날짜',
+  fx: '오늘 환율', // 외화 금액의 원화를 오늘 환율로 셌다 (I-072)
 };
 
 // ── AI에게 보낼 가계부 정보 ──────────────────────────────────────
@@ -198,6 +199,14 @@ export function buildDataContext(db, today = todayStr(), { text = '' } = {}) {
       const curs = ev.countries.map(c => c.currency).filter(Boolean).join('/');
       lines.push(`${ev.title} ${ev.date_from || ''}${ev.date_to ? `~${ev.date_to}` : ''} (${curs})`);
     });
+  }
+  // 여행 일정의 결제는 앱이 여행 카테고리에 넣는다 — 그 안에서 고르게 해야 세부카테고리가 비지 않는다 (I-073).
+  // 여행 일정이 하나라도 있을 때만(나라를 아직 안 넣은 여행도 말로 입력에서 고를 수 있다)
+  const tripCategory = getTripDefaultCategory(db);
+  const tripTypes = tripTypesOf(db);
+  if (tripCategory && getCalendarEvents(db).some(ev => tripTypes.has(ev.event_type))) {
+    lines.push('', '[여행 카테고리]',
+      `여행 일정에서 쓴 결제(여행 일정의 통화로 낸 외화 결제, 사용자가 여행 일정을 말한 건)는 '${tripCategory}' 카테고리 안에서 가장 비슷한 세부카테고리를 고른다.`);
   }
   return { methods, paths, patterns, text: lines.join('\n') };
 }
@@ -386,15 +395,16 @@ const NAMES_ONLY_SOURCES = new Set(['sms', 'statement']);
  * 여행 일정이면 여행 카테고리 안에서(예전 기록이 여행 카테고리 안이면 그 세부카테고리를 살린다).
  * promptText: 말로 입력·AI 명령의 글, 사진과 함께 보낸 설명 — 지시문에 글에 나온 이름의 예전 기록도 보냈다(relatedPatterns)
  * aiAltCategory: AI가 헷갈릴 때 준 2순위 분류
+ * aiNewCategory: 꼭 맞는 세부카테고리가 없다며 AI가 권한 새 세부카테고리("카테고리 > 새 이름") — 후보 'new' (I-073)
  * items: 사진에서 읽은 품목 이름들 — 세부내역이 산 것인지 가늠한다
  * 반환: { detail, budget_category, sub_category, history, alternatives, categoryGuess, sources: { detail, category } }
  *  - history: 원문과 같은 것을 가리키는 예전 기록일 때만 (결제수단 습관·바로 넣기·'예전에 N번' 안내가 쓴다)
- *  - alternatives: 다른 후보 [{ kind: first|past|ai|second, detail, budget_category, sub_category, cnt?, ... }]
+ *  - alternatives: 다른 후보 [{ kind: first|past|ai|second|new, detail, budget_category, sub_category, cnt?, ... }]
  *    — 화면이 지금 분류와 다른 것을 '이걸로'와 함께 보인다(otherAlternatives). 후보가 고른 것 하나뿐이면 빈 배열
  *  - categoryGuess: AI가 판단한 분류가 아니라 예전 기록으로 채웠다(AI가 못 골랐거나 습관을 못 봤음) — 바로 넣지 않는다
  */
 export function classify(db, {
-  merchant, detail, aiCategory, aiAltCategory = '', eventId, readSource = 'receipt', promptText = '', items = [],
+  merchant, detail, aiCategory, aiAltCategory = '', aiNewCategory = '', eventId, readSource = 'receipt', promptText = '', items = [],
 }) {
   const patterns = getDetailPatterns(db);
   // AI가 고른 카테고리 이름을 되풀이한 세부내역('저녁' → 식비 > 저녁)은 가게 이름이 아니다 —
@@ -519,6 +529,8 @@ export function classify(db, {
   }
   add('ai', aiPath, baseDetail, { categorySource: 'ai' });
   add('second', splitPath(aiAltCategory, db), baseDetail, { categorySource: 'ai' });
+  // 꼭 맞는 세부카테고리가 없다며 AI가 권한 새 세부카테고리 — 고르면 그 거래를 넣을 때 만든다(pendingNewSub, I-073)
+  add('new', proposedSubCategory(db, aiNewCategory), baseDetail, { categorySource: 'ai' });
   if (!alternatives.some(o => o.kind !== 'first')) alternatives.length = 0;
 
   return {
@@ -533,8 +545,24 @@ export function classify(db, {
   };
 }
 
+/**
+ * AI가 권한 새 세부카테고리(category_new, "카테고리 > 새 이름") → { cat, sub } — 카테고리가 목록에 있고,
+ * 그 카테고리에 같은 이름(띄어쓰기 무시, 숨긴 것 포함)이 없고, 이름이 너무 길지 않을 때만. 아니면 null (I-073)
+ */
+export function proposedSubCategory(db, raw) {
+  const parts = String(raw || '').split('>').map(x => x.trim());
+  if (parts.length !== 2) return null;
+  const cat = parts[0];
+  const sub = parts[1].replace(/\s+/g, ' ');
+  if (!cat || !sub || cat === UNKNOWN || sub === UNKNOWN) return null;
+  if (!getBudgetCategories(db).includes(cat) || Array.from(sub).length > STARTER_NAME_MAX) return null;
+  const key = normalizeName(sub);
+  if (!key || getAllSubCategories(db, cat).some(x => normalizeName(x.name) === key)) return null;
+  return { cat, sub };
+}
+
 /** 다른 후보의 이름표 */
-export const ALTERNATIVE_LABEL = { first: '처음 추천', past: '예전 기록', ai: 'AI 추천', second: '2순위' };
+export const ALTERNATIVE_LABEL = { first: '처음 추천', past: '예전 기록', ai: 'AI 추천', second: '2순위', new: '새로 만들기' };
 
 /** 지금 분류와 다른 후보만 — 화면에 보일 것 */
 export function otherAlternatives(s) {
@@ -634,6 +662,11 @@ export const CATEGORY_ALT_DESCRIPTION = '카테고리가 헷갈리면 두 번째
 /** 지시문의 2순위 규칙 */
 export const CATEGORY_ALT_RULE = '- category는 가장 맞는 것 하나. 두 가지 사이에서 헷갈리면 category_alt에 두 번째로 맞을 만한 것을 적고, 확실하면 빈 문자열.';
 
+/** 새 세부카테고리 칸(category_new) — 꼭 맞는 세부카테고리가 없을 때만. 앱이 '새로 만들기' 후보로 보여 만들어 고르게 한다 (I-073) */
+export const CATEGORY_NEW_DESCRIPTION = '목록에 이 건에 꼭 맞는 세부카테고리가 없을 때만 — 새로 만들면 좋을 "카테고리 > 새 세부카테고리"(카테고리는 목록 표기 그대로, 새 이름은 이 사용자의 세부카테고리처럼 짧게). 맞는 것이 있으면 빈 문자열';
+/** 지시문의 새 세부카테고리 규칙 — 꼭 맞지 않아도 가장 비슷한 것을 고르고, 새로 만들 것은 따로 권한다 */
+export const CATEGORY_NEW_RULE = '- 어느 카테고리인지는 아는데 꼭 맞는 세부카테고리가 없으면 "모름" 대신 그 카테고리에서 가장 비슷한 세부카테고리를 category에 고르고, 새로 만들면 좋을 세부카테고리를 category_new에 적는다(여행 일정의 결제면 여행 카테고리 안에). 어느 카테고리인지도 모르겠으면 category는 "모름".';
+
 /** 말한 결제수단 표현 칸(payment_said) — 앱이 목록과 직접 맞춘다 (말로 입력·AI 명령의 새 거래) */
 export const PAYMENT_SAID_DESCRIPTION = '사용자가 결제수단을 말했으면 말한 그대로 (예: "현대카드", "신한", "현금"). 말하지 않았으면 빈 문자열';
 /** 지시문의 결제수단 규칙 (말로 입력·AI 명령) */
@@ -697,16 +730,28 @@ export const isSpokenPaymentWarning = w => String(w || '').startsWith(SPOKEN_PAY
 /** 같은 결제수단 표현인지 — '신한'과 '신한카드'처럼 끝말만 다르면 같다 (덧붙여 다시 정리할 때 말이 바뀌었는지 본다) */
 export const samePaymentPhrase = (a, b) => normalizeName(a).replace(PAYMENT_SUFFIX_RE, '') === normalizeName(b).replace(PAYMENT_SUFFIX_RE, '');
 
+/** 오늘 환율로 원화를 셌다는 알림 (I-072) */
+export const TODAY_RATE_WARNING = '원화는 오늘 환율로 계산했어요 — 실제 결제 금액과 다를 수 있어요';
+
 /**
  * 금액·통화 → 원화 금액, 외화면 여행 일정·환율까지 (preferEventId: 사용자가 말한 일정 — findTrip).
- * 반환: { amount, currency, foreignAmount, rate, event_id, eventTitle, warnings }
+ * fxRates: 오늘 환율 { 통화: 1단위의 원화 } (services/exchangeRates) — 여행 일정에 환율이 없거나 그 통화의 여행 일정이
+ * 없을 때만 그것으로 원화를 센다(todayRate, I-072). 일정에 정해 둔 환율이 먼저다.
+ * 반환: { amount, currency, foreignAmount, rate, todayRate, event_id, eventTitle, warnings }
  */
-export function resolveAmount(db, { total, currency: rawCurrency, date, preferEventId = null }) {
+export function resolveAmount(db, { total, currency: rawCurrency, date, preferEventId = null, fxRates = null }) {
   const warnings = [];
   const currency = /^[A-Za-z]{3}$/.test(String(rawCurrency || '').trim())
     ? String(rawCurrency).trim().toUpperCase() : 'KRW';
   const value = Number(total) > 0 ? Number(total) : null;
-  const out = { amount: null, currency, foreignAmount: null, rate: 0, event_id: null, eventTitle: '', warnings };
+  const out = { amount: null, currency, foreignAmount: null, rate: 0, todayRate: false, event_id: null, eventTitle: '', warnings };
+  const fx = Number(fxRates?.[currency]);
+  const applyTodayRate = () => {
+    out.rate = fx;
+    out.amount = Math.round(out.foreignAmount * fx);
+    out.todayRate = true;
+    warnings.push(TODAY_RATE_WARNING);
+  };
 
   if (value === null) {
     warnings.push('금액을 읽지 못했습니다 — 직접 입력하세요');
@@ -720,7 +765,11 @@ export function resolveAmount(db, { total, currency: rawCurrency, date, preferEv
       out.eventTitle = trip.ev.title;
       out.rate = Number(trip.country.exchange_rate) || 0;
       if (out.rate > 0) out.amount = Math.round(out.foreignAmount * out.rate);
+      else if (fx > 0) applyTodayRate();
       else warnings.push(`'${out.eventTitle}' 일정에 ${currency} 환율이 없어 원화 금액은 직접 입력해야 합니다`);
+    } else if (fx > 0) {
+      applyTodayRate();
+      warnings.push(`${currency} 여행 일정이 없어 원화 금액만 기록됩니다`);
     } else {
       warnings.push(`${currency} 결제지만 이 통화의 여행 일정이 없습니다 — 원화 금액을 직접 입력하세요`);
     }
@@ -758,8 +807,21 @@ export function isSuggestionComplete(s) {
 }
 
 /**
+ * 추천의 세부카테고리가 아직 없는 것인지 — AI가 권한 새 세부카테고리('새로 만들기' 후보)를 골랐다 (I-073).
+ * 목록에 없는(숨긴 것도 아닌) 이름이면 { cat, sub }, 아니면 null. 그 거래를 넣을 때 함께 만든다
+ * (suggestionToTransaction의 new_sub_category → App이 같은 트랜잭션에서 ensureSubCategory) — 고르기만 하고 넣지 않으면 만들지 않는다
+ */
+export function pendingNewSub(db, s) {
+  const cat = String(s?.budget_category || '');
+  const sub = String(s?.sub_category || '').trim();
+  if (!cat || !sub || !getBudgetCategories(db).includes(cat)) return null;
+  return getAllSubCategories(db, cat).some(x => x.name === sub) ? null : { cat, sub };
+}
+
+/**
  * 추천을 저장용 거래로 — 할인은 폼과 같은 결제수단 규칙으로 계산.
  * 일정은 그사이 지워졌으면(다른 기기 등) 붙이지 않는다 — 없는 일정을 가리키는 거래를 만들지 않게 (I-067)
+ * 고른 세부카테고리가 아직 없으면(새로 만들기, I-073) new_sub_category — 넣는 쪽이 함께 만든다
  */
 export function suggestionToTransaction(db, s) {
   const discount = s.payment_method && s.payment_method !== '현금'
@@ -776,6 +838,7 @@ export function suggestionToTransaction(db, s) {
     discount_amount: discount > 0 ? discount : 0,
     event_id: eventId,
     foreign_amounts: eventId && s.foreignAmount !== null ? { [s.currency]: s.foreignAmount } : {},
+    ...(pendingNewSub(db, s) ? { new_sub_category: true } : {}),
   };
 }
 
@@ -790,15 +853,17 @@ export const LOW_CONFIDENCE_WARNING = '확실히 읽지 못한 값이 있어요 
  * promptText: 사진과 함께 보낸 사용자 설명(I-063) — 지시문에 설명에 나온 이름의 예전 기록도 보냈다(classify 참고)
  * 간편결제(네이버페이 등)로 낸 결제인데 연결한 카드가 사진에 없으면 결제수단을 짐작하지 않고 비워 둔다 —
  * unseenCard(간편결제 이름)로 알려 사진 화면이 결제수단만 묻게 한다 (B-099)
+ * fxRates: 오늘 환율 — 외화 결제의 원화를 구할 환율이 없을 때만 쓴다(resolveAmount, I-072)
  */
-export function buildSuggestion(db, raw, { today = todayStr(), promptText = '' } = {}) {
+export function buildSuggestion(db, raw, { today = todayStr(), promptText = '', fxRates = null } = {}) {
   const { date, source: dateSource } = resolveDate(raw.date, today, 'receipt');
-  const money = resolveAmount(db, { total: raw.total, currency: raw.currency, date });
+  const money = resolveAmount(db, { total: raw.total, currency: raw.currency, date, fxRates });
   const items = Array.isArray(raw.items)
     ? raw.items.filter(i => i && i.name).slice(0, 15).map(i => ({ name: String(i.name), amount: Number(i.amount) || 0 }))
     : [];
   const cls = classify(db, {
-    merchant: raw.merchant, detail: raw.detail, aiCategory: raw.category, aiAltCategory: raw.category_alt, eventId: money.event_id,
+    merchant: raw.merchant, detail: raw.detail, aiCategory: raw.category, aiAltCategory: raw.category_alt, aiNewCategory: raw.category_new,
+    eventId: money.event_id,
     promptText, items: items.map(i => i.name),
   });
   const hint = String(raw.payment_hint || '').trim();
@@ -815,6 +880,7 @@ export function buildSuggestion(db, raw, { today = todayStr(), promptText = '' }
 
   const sources = { date: dateSource, ...cls.sources };
   if (money.event_id) sources.event = 'trip';
+  if (money.todayRate) sources.amount = 'fx';
   if (pay.source) sources.payment_method = pay.source;
 
   const warnings = [...money.warnings];

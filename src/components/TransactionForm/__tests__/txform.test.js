@@ -225,3 +225,29 @@ test('I-067: AI 입력 결과의 일정으로 채우고, 결과에서 \'일정 �
   act(() => root.unmount());
   container.remove();
 });
+
+test('I-073: AI 입력에서 고른 새 세부카테고리는 입력 창에서도 남고, 저장할 때 만들라고 넘긴다 — 다른 것을 고르면 넘기지 않는다', async () => {
+  const db = makeDb();
+  const suggestion = {
+    date: '2026-12-05', detail: '진료예약금', amount: 24527, currency: 'KRW', foreignAmount: null, event_id: null,
+    payment_method: '현금', budget_category: '여행', sub_category: '의료비',
+  };
+  const { container, onSave, root } = await render({ db, aiStart: { apply: suggestion } });
+  const sub = selectByLabel(container, '세부카테고리');
+  expect(sub.value).toBe('의료비');
+  expect(sub.selectedOptions[0].textContent).toBe('의료비 (저장할 때 새로 만듦)');
+  expect(reasons(container)).toEqual([]);
+  submit(container);
+  expect(onSave.mock.calls[0][0]).toMatchObject({ budget_category: '여행', sub_category: '의료비', new_sub_category: true });
+  expect(M.getSubCategories(db, '여행')).toEqual(['현지']); // 만드는 것은 저장을 받는 쪽(App)
+
+  // 있는 세부카테고리로 바꾸면 만들지 않는다
+  setValue(sub, '현지');
+  submit(container);
+  expect(onSave.mock.calls[1][0].new_sub_category).toBeUndefined();
+  act(() => root.unmount());
+
+  // 저장받는 쪽 — 거래와 함께 만든다
+  M.withTransaction(db, () => M.addTransactionRow(db, onSave.mock.calls[0][0]));
+  expect(M.getSubCategories(db, '여행')).toEqual(['현지', '의료비']);
+});

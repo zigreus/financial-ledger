@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
-import { getPaymentMethods, getBudgetCategories, getSubCategories, getCalendarEvents, getCalendarEventTypes, getAutoPaymentMethod, getTripDefaultCategory, getSplitGroupTransactions, getMemberNames } from '../../services/dbManager';
+import { getPaymentMethods, getBudgetCategories, getSubCategories, getAllSubCategories, getCalendarEvents, getCalendarEventTypes, getAutoPaymentMethod, getTripDefaultCategory, getSplitGroupTransactions, getMemberNames } from '../../services/dbManager';
 import { resolveDeviceMember } from '../../services/deviceMember';
 import { evaluateFormula, today, parseForeignAmount } from '../../services/formulaEvaluator';
 import './TransactionForm.css';
@@ -52,6 +52,9 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
   const skipSubResetRef = useRef(null);
   // AI 입력이 말한 결제수단을 목록에서 못 맞춰 비워 두었다 — 사용자가 결제수단을 고르거나 폼을 비울 때까지 자동 결제수단으로 채우지 않는다 (B-096)
   const noAutoPaymentRef = useRef(false);
+  // AI 입력에서 고른 새 세부카테고리(아직 없음, I-073) — 저장할 때 만든다(new_sub_category). 그때까지 목록에 없어도 지우지 않는다
+  const [newSub, setNewSub] = useState(null);
+  const newSubRef = useRef(null);
   const formRef = useRef(null);
 
   // 저장 후 백그라운드 새로고침으로 db 객체가 바뀌어도 입력 중인 폼은 건드리지 않는다.
@@ -168,7 +171,9 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
       return;
     }
     const subs = getSubCategories(dbRef.current, category);
-    setForm(prev => (prev.budget_category !== category || !prev.sub_category || subs.includes(prev.sub_category)
+    const pending = newSubRef.current;
+    const keep = sub => subs.includes(sub) || (!!pending && pending.cat === category && pending.sub === sub);
+    setForm(prev => (prev.budget_category !== category || !prev.sub_category || keep(prev.sub_category)
       ? prev
       : { ...prev, sub_category: '' }));
   }, [form.budget_category]);
@@ -260,6 +265,9 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
       if (num !== null && num > 0) foreign_amounts[currency] = round2(num);
     });
 
+    // AI 입력에서 고른 새 세부카테고리를 그대로 저장하면 App이 같은 트랜잭션에서 만든다 (I-073)
+    const creatingSub = !!newSub && newSub.cat === form.budget_category && newSub.sub === form.sub_category
+      && !getAllSubCategories(db, form.budget_category).some(x => x.name === form.sub_category);
     const base = {
       date: form.date,
       budget_category: form.budget_category,
@@ -267,6 +275,7 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
       detail: form.detail,
       event_id: form.event_id ? Number(form.event_id) : null,
       member: form.member || '',
+      ...(creatingSub ? { new_sub_category: true } : {}),
     };
 
     // 분할 결제 — 한 번의 구매를 두 결제수단으로 나눠 2건으로 기록한다.
@@ -339,6 +348,12 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
     discount.recalc();
     discount.resetEdited();
     resetSplit();
+    // 아직 없는 세부카테고리(AI가 권한 새 세부카테고리를 골랐다, I-073) — 저장할 때 만든다
+    const pending = s.budget_category && s.sub_category
+      && !getAllSubCategories(dbRef.current, s.budget_category).some(x => x.name === s.sub_category)
+      ? { cat: s.budget_category, sub: s.sub_category } : null;
+    newSubRef.current = pending;
+    setNewSub(pending);
     setForm(prev => {
       // 결제수단을 말했는데 맞추지 못했으면(paymentSaid), 간편결제로 냈는데 카드가 사진에 없으면(unseenCard, B-099)
       // 비워 두고 묻는다 — 앞서 고른 것이나 자동 결제수단으로 채우지 않는다
@@ -422,6 +437,7 @@ function TransactionForm({ db, dataVersion = 0, editingTx, copyFromTx = null, de
             paymentMethods={paymentMethods}
             budgetCategories={budgetCategories}
             subCategories={subCategories}
+            newSub={newSub}
             calendarEvents={calendarEvents}
             eventTypeMap={eventTypeMap}
           />

@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-103, I-072
+다음 번호: B-103, I-074
 
 ## 요약표
 
@@ -189,6 +189,8 @@
 | I-069 | ✅ | - | 캘린더 | 일정을 반복할 수 없어 매주·매월·매년(음력 생일·제사 포함) 일정을 하나씩 넣어야 하고, 일정 색이 거의 회색 하나라 단조로우며, 휴대폰 캘린더·위젯으로 볼 수 없음 |
 | I-070 | ✅ | - | AI 입력 | 반복 일정(I-069)을 AI 명령으로 만들거나 바꿀 수 없음 — 새 기능을 AI 명령으로도 쓰게 하는 규칙·절차가 없음 |
 | I-071 | ✅ | - | 캘린더 | 일정 입력 창에서 시작일을 골라도 종료일이 비어 있고, 시작일을 옮기면 종료일은 그대로라 기간이 틀어짐 |
+| I-072 | ✅ | - | AI 입력 | 말로·사진으로 외화 결제를 넣을 때 여행 일정에 환율이 없거나 그 통화의 일정이 없으면 원화를 직접 넣어야 함 — 오늘 환율로 원화 채우기 |
+| I-073 | ✅ | - | AI 입력 | 여행 일정의 결제는 세부카테고리가 비고, 꼭 맞는 세부카테고리가 없을 때 비슷한 것이나 새로 만들 것을 권하지 않음 |
 
 
 ## 상세
@@ -1695,3 +1697,21 @@
 - 원인: 시작일·종료일 칸이 서로 모르고 따로 바뀌었다.
 - 해결: 시작일을 고르면 빈 종료일은 같은 날로, 종료일이 있으면 기간(일수)을 지켜 같은 만큼 옮긴다(날짜를 눌러 연 새 일정도 종료일을 그날로 채움). 기간은 입력 창이 마지막으로 맞았던 값을 들고 있어, 컴퓨터에서 연도를 한 자씩 치는 동안(0002→0020→0202→2027)에도 기간이 지켜진다. 그 과정에서 반복 일정 날짜 계산이 0~99년을 1900년대로 읽던 것도 바로잡았다. AI 명령의 일정 고치기는 이미 시작일만 말하면 기간을 지킨다.
 - 파일: src/components/CalendarView/CalendarView.js(endDateForStart·eventSpanDays), src/services/eventRepeat.js(날짜 번호), 테스트(EventFormDates(새))
+
+### I-072 말로·사진으로 외화 결제를 넣을 때 여행 일정에 환율이 없거나 그 통화의 일정이 없으면 원화를 직접 넣어야 함 — 오늘 환율로 원화 채우기
+- 상태: ✅ 해결 (2026-12-05)
+- 심각도: -
+- 영역: AI 입력
+- 문제: "히로시마 일정, 미라이 메디컬센터 3000엔 예약금 토스카드"처럼 엔화로 말하면, 일정에 엔화 환율을 아직 넣지 않았다는 이유로 원화 금액을 따로 말하거나 입력해야 했다(사용자 요청: 원화 정보가 없으면 지금 환율로 바꿔 넣기).
+- 원인: 앱이 아는 환율은 여행 일정에 정해 둔 것뿐이라, 그 환율이 없거나 그 통화의 일정이 없으면 원화를 셀 방법이 없었다.
+- 해결: 사진·말로 입력에서 원화를 못 구한 외화 건이 있으면 공개 환율 자료(currency-api, jsDelivr·Cloudflare Pages — 정해진 주소에서 원화 기준 표 하나를 받고 가계부 내용·통화는 보내지 않음, 3시간 메모리 보관)에서 오늘 환율을 받아 원화를 채우고, 금액 근거를 '오늘 환율'로 보이며 '원화는 오늘 환율로 계산했어요 — 실제 결제 금액과 다를 수 있어요'라고 알린다. 일정에 정해 둔 환율과 말한 원화 금액이 먼저이고, 일정의 환율은 바꾸지 않으며, 못 받으면(연결 없음·8초 멈춤·표 날짜가 7일 넘게 지남) 예전처럼 원화를 묻고, 받는 동안 '오늘 환율을 받는 중…'을 보인다. 외화 결제는 바로 넣기(자동)를 하지 않는다(사진 목록에서는 다른 줄처럼 미리 체크되고 줄에 알림이 보인다). 사진 목록에서 원화를 직접 고치면 '오늘 환율' 표시·알림을 지우고 환율도 고친 원화에 맞춘다. 개인정보처리방침에 적고, 테스트는 setupTests가 환율 주소를 막아 바깥에 닿지 않는다. 카드 문자(AI 없이 규칙으로 바로 읽음)와 AI 명령 속 새 거래는 그대로다.
+- 파일: src/services/exchangeRates.js(새), receiptAssistant.js(resolveAmount fxRates·TODAY_RATE_WARNING·SOURCE_LABEL fx), textEntry.js(parseTextEntry·buildTextSuggestion·withSpokenKrw), photoEntry.js(analyzePhotos·buildPhotoSuggestions), src/components/AIEntry/SuggestionCard.js·SuggestionItem.js·AIEntry.css, src/setupTests.js(새)·vite.config.mjs, public/privacy.html, AGENTS.md, 테스트(exchangeRates(새)·textEntry·photoEntry·SuggestionCard)
+
+### I-073 여행 일정의 결제는 세부카테고리가 비고, 꼭 맞는 세부카테고리가 없을 때 비슷한 것이나 새로 만들 것을 권하지 않음
+- 상태: ✅ 해결 (2026-12-05)
+- 심각도: -
+- 영역: AI 입력
+- 문제: '히로시마' 여행 일정의 진료예약금처럼 여행 일정에 넣는 결제는 카테고리가 '여행'만 차고 세부카테고리가 비어 다시 물었고, 맞는 세부카테고리가 없을 때 가장 비슷한 것이나 새로 만들 것을 권하지 않았다(사용자 요청).
+- 원인: 앱은 여행 일정의 결제를 여행 카테고리로 옮기는데 AI는 그 사실을 몰라 다른 카테고리(의료 > 병원 등)를 골랐고, 그 세부카테고리가 여행 아래에 없어 비었다. 지시문에 맞는 것이 없을 때의 규칙도 없었다.
+- 해결: 지시문에 여행 일정의 결제는 여행 카테고리 안에서 가장 비슷한 세부카테고리를 고르라고 알리고(여행 일정이 있을 때만), 어느 카테고리인지 알면 '모름' 대신 가장 비슷한 세부카테고리를 고르되 꼭 맞는 것이 없으면 새로 만들 이름을 category_new("카테고리 > 새 이름", 여행 일정의 결제면 여행 안에)로 받는다(말로 입력·사진). 앱은 카테고리가 목록에 있고 같은 이름(띄어쓰기 무시, 숨긴 것 포함)이 없고 20자 이하일 때만 '새로 만들기' 후보로 보이고(여행 일정의 결제면 여행 카테고리 안의 것만), 고르면 '넣을 때 새로 만들어요'라고 알린 뒤 그 거래를 넣을 때 같은 트랜잭션에서 만든다(addTransactionRow — 이대로 넣기·목록 넣기·입력 창 저장 모두, 입력 창은 '저장할 때 새로 만듦'으로 보인다). 고르기만 하고 넣지 않으면 만들지 않는다. 새로 만들기를 권한 건은 바로 넣지 않는다.
+- 파일: src/services/receiptAssistant.js(CATEGORY_NEW_RULE·DESCRIPTION, buildDataContext 여행 카테고리, classify aiNewCategory·proposedSubCategory, pendingNewSub, suggestionToTransaction new_sub_category, ALTERNATIVE_LABEL new), textEntry.js·photoEntry.js(SCHEMA category_new·규칙), quickEntry.js(newSub), src/services/db/masterData.js(ensureSubCategory·addTransactionRow), src/components/App/App.js(거래 넣기), src/components/AIEntry/SuggestionCard.js(newSubHint)·SuggestionItem.js, src/components/TransactionForm/TransactionForm.js·BasicFields.js(새 세부카테고리 유지·저장), 테스트(textEntry·photoEntry·SuggestionCard·txform)

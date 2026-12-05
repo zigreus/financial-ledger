@@ -5,7 +5,7 @@ import { analyzeWithAI, AIError } from '../aiClient';
 import { parseTextEntry, buildTextPrompt, cleanFollowUps, isCarriedSubjectWarning, UNCLEAR } from '../textEntry';
 import {
   applyAlternative, eventPatch, isSpokenPaymentWarning, otherAlternatives, paymentMatch, suggestionToTransaction,
-  CATEGORY_ALT_RULE, DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_RULE,
+  CATEGORY_ALT_RULE, CATEGORY_NEW_DESCRIPTION, CATEGORY_NEW_RULE, DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_RULE, SOURCE_LABEL, TODAY_RATE_WARNING,
 } from '../receiptAssistant';
 import { splitFamiliar, EVENT_REASON } from '../quickEntry';
 import { addDays } from '../dateUtils';
@@ -149,6 +149,71 @@ describe('정리 결과', () => {
     analyzeWithAI.mockResolvedValueOnce({ entries: [entry({ detail: '아마존', amount: 10, currency: 'EUR', krw_amount: 15000 })], question: '' });
     const [eur] = await parse(db, '아마존 10유로, 원화로 만오천원');
     expect(eur).toMatchObject({ amount: 15000, event_id: null, warnings: ['EUR 여행 일정이 없어 원화 금액만 기록됩니다'] });
+  });
+
+  describe('외화인데 원화를 구할 환율이 없으면 오늘 환율로 센다 (I-072)', () => {
+    // 1원 = 0.12231523엔 → 1엔 = 8.175597원
+    const rateFetch = () => vi.fn(async () => ({ ok: true, json: async () => ({ krw: { jpy: 0.12231523, usd: 0.00072464 } }) }));
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    test('여행 일정에 환율이 없으면 — 일정·외화는 그대로, 원화는 오늘 환율로 채우고 알린다', async () => {
+      const db = makeDb();
+      const trip = addCalendarEvent(db, { title: '히로시마', date_from: '2026-12-20', date_to: '2026-12-24', event_type: 'trip' });
+      addEventCountry(db, trip, '일본', 'JPY', 0);
+      const fetch = rateFetch();
+      vi.stubGlobal('fetch', fetch);
+      analyzeWithAI.mockResolvedValueOnce({
+        entries: [entry({ merchant: '미라이 메디컬센터', detail: '진료예약금', amount: 3000, currency: 'JPY', event_id: 0 })], question: '',
+      });
+      const [s] = await parse(db, '히로시마 일정, 진료예약 미라이 메디컬센터 3000엔 예약금');
+      expect(s).toMatchObject({
+        amount: 24527, currency: 'JPY', foreignAmount: 3000, rate: 8.175597, event_id: trip, warnings: [TODAY_RATE_WARNING],
+      });
+      expect(s.sources.amount).toBe('fx');
+      expect(SOURCE_LABEL.fx).toBe('오늘 환율');
+      expect(fetch).toHaveBeenCalledTimes(1);
+      // 저장할 때 외화 금액도 그 일정에 남는다
+      expect(suggestionToTransaction(db, { ...s, payment_method: '현금', budget_category: '식비', sub_category: '점심' }))
+        .toMatchObject({ amount: 24527, event_id: trip, foreign_amounts: { JPY: 3000 } });
+    });
+
+    test('일정에 정해 둔 환율이 먼저 — 환율을 받지 않는다', async () => {
+      const db = makeDb();
+      const trip = addCalendarEvent(db, { title: '오사카', date_from: '2026-11-05', date_to: '2026-11-10', event_type: 'trip' });
+      addEventCountry(db, trip, '일본', 'JPY', 9.5);
+      const fetch = rateFetch();
+      vi.stubGlobal('fetch', fetch);
+      analyzeWithAI.mockResolvedValueOnce({ entries: [entry({ detail: '라멘', amount: 1000, currency: 'JPY' })], question: '' });
+      const [s] = await parse(db, '라멘 1000엔');
+      expect(s).toMatchObject({ amount: 9500, rate: 9.5, event_id: trip, warnings: [] });
+      expect(s.sources.amount).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    test('그 통화의 여행 일정이 없으면 원화만 기록된다고 함께 알린다 / 말한 원화 금액이 오늘 환율보다 먼저', async () => {
+      const db = makeDb();
+      vi.stubGlobal('fetch', rateFetch());
+      analyzeWithAI.mockResolvedValueOnce({
+        entries: [entry({ detail: '아마존', amount: 20, currency: 'USD' }), entry({ detail: '호텔', amount: 100, currency: 'USD', krw_amount: 140000 })],
+        question: '',
+      });
+      const [amazon, hotel] = await parse(db, '아마존 20달러, 호텔 100달러 원화로 14만원');
+      expect(amazon).toMatchObject({
+        amount: 27600, foreignAmount: 20, event_id: null, warnings: [TODAY_RATE_WARNING, 'USD 여행 일정이 없어 원화 금액만 기록됩니다'],
+      });
+      expect(hotel).toMatchObject({ amount: 140000, rate: 1400, warnings: ['USD 여행 일정이 없어 원화 금액만 기록됩니다'] });
+      expect(hotel.sources.amount).toBeUndefined();
+    });
+
+    test('환율을 못 받으면(연결 없음) 예전처럼 원화 금액을 묻는다', async () => {
+      const db = makeDb();
+      const trip = addCalendarEvent(db, { title: '히로시마', date_from: '2026-12-20', date_to: '2026-12-24', event_type: 'trip' });
+      addEventCountry(db, trip, '일본', 'JPY', 0);
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+      analyzeWithAI.mockResolvedValueOnce({ entries: [entry({ detail: '예약금', amount: 3000, currency: 'JPY' })], question: '' });
+      const [s] = await parse(db, '예약금 3000엔');
+      expect(s).toMatchObject({ amount: null, foreignAmount: 3000, event_id: trip, warnings: ["'히로시마' 일정에 JPY 환율이 없어 원화 금액은 직접 입력해야 합니다"] });
+    });
   });
 
   test('말한 앞날짜(예정·예약)는 1년 안이면 그 날짜로 넣는다 — 없는 날짜·1년 넘는 앞날만 오늘로 넣고 알린다 (B-102, I-022)', async () => {
@@ -395,6 +460,67 @@ describe('원문(사진·쓴 글)이 말한 것이 예전 기록보다 먼저 (I
     expect(s.sources.category).toBe('history');
     expect(otherAlternatives(s).map(o => o.kind)).toEqual(['second']);
     expect(splitFamiliar(db, [s], 'text', { said }).review[0].reason).toBe('AI가 분류를 헷갈렸어요 — 골라 주세요');
+  });
+
+  describe('꼭 맞는 세부카테고리가 없으면 가장 비슷한 것을 고르고 새로 만들 것을 권한다 (I-073)', () => {
+    const tripDb = () => {
+      const db = habitDb();
+      db.run("INSERT INTO budget_categories (name) VALUES ('여행'),('의료')");
+      db.run("INSERT INTO sub_categories (budget_category, name) VALUES ('여행','숙박'),('여행','기타'),('의료','병원')");
+      return db;
+    };
+
+    test('지시문 — 가장 비슷한 것을 고르고 새 이름은 category_new에, 여행 일정의 결제는 여행 카테고리 안에서', async () => {
+      const db = tripDb();
+      expect(buildTextPrompt(db, '병원 3000엔', TODAY)).not.toContain('[여행 카테고리]'); // 여행 일정이 아직 없다
+      addCalendarEvent(db, { title: '히로시마', date_from: '2026-12-20', event_type: 'trip' }); // 나라를 아직 안 넣은 여행도
+      const p = buildTextPrompt(db, '병원 3000엔', TODAY);
+      expect(p).toContain(CATEGORY_NEW_RULE);
+      expect(p).toContain("여행 일정에서 쓴 결제(여행 일정의 통화로 낸 외화 결제, 사용자가 여행 일정을 말한 건)는 '여행' 카테고리 안에서 가장 비슷한 세부카테고리를 고른다.");
+      const plain = makeDb(); // 여행 카테고리가 없는 가계부
+      addCalendarEvent(plain, { title: '히로시마', date_from: '2026-12-20', event_type: 'trip' });
+      expect(buildTextPrompt(plain, '점심 9천원', TODAY)).not.toContain('[여행 카테고리]');
+      await one(tripDb(), { detail: '병원', category: '의료 > 병원' });
+      const { schema } = analyzeWithAI.mock.calls[0][0];
+      expect(schema.properties.entries.items.properties.category_new.description).toBe(CATEGORY_NEW_DESCRIPTION);
+      expect(schema.properties.entries.items.required).toContain('category_new');
+    });
+
+    test('여행 일정의 결제 — AI가 여행 안에서 가장 비슷한 것을 고르고 권한 새 세부카테고리는 \'새로 만들기\' 후보로, 바로 넣지 않는다', async () => {
+      const db = tripDb();
+      const trip = addCalendarEvent(db, { title: '히로시마', date_from: '2026-12-20', date_to: '2026-12-24', event_type: 'trip' });
+      addEventCountry(db, trip, '일본', 'JPY', 9);
+      const s = await one(db, { merchant: '미라이 메디컬센터', detail: '진료예약금', amount: 3000, currency: 'JPY', category: '여행 > 기타', category_new: '여행 > 의료비' });
+      expect(s).toMatchObject({ event_id: trip, budget_category: '여행', sub_category: '기타' });
+      expect(otherAlternatives(s).map(o => [o.kind, o.budget_category, o.sub_category, o.detail])).toEqual([['new', '여행', '의료비', '진료예약금']]);
+      expect(applyAlternative(s, otherAlternatives(s)[0])).toMatchObject({ budget_category: '여행', sub_category: '의료비', detail: '진료예약금' });
+
+      // 여행 일정의 결제인데 여행 밖에 만들자고 하면 버린다 — 앱이 여행 카테고리에 넣는다
+      const outside = await one(db, { detail: '진료예약금', amount: 3000, currency: 'JPY', category: '여행 > 기타', category_new: '의료 > 예약금' });
+      expect(outside.alternatives).toEqual([]);
+    });
+
+    test('이미 있는 이름(띄어쓰기·숨긴 것 포함)·목록에 없는 카테고리·너무 긴 이름은 권하지 않는다', async () => {
+      const db = tripDb();
+      db.run("INSERT INTO sub_categories (budget_category, name, is_hidden) VALUES ('쇼핑','옷', 1)");
+      for (const category_new of ['', '모름', '쇼핑 > 생활 용품', '쇼핑 > 옷', '없는 > 분류', '쇼핑', '쇼핑 > 모름', '쇼핑 > 주방 > 컵', `쇼핑 > ${'가'.repeat(21)}`]) {
+        expect((await one(db, { detail: '텀블러', category: '쇼핑 > 생활용품', category_new })).alternatives).toEqual([]);
+      }
+      const ok = await one(db, { detail: '텀블러', category: '쇼핑 > 생활용품', category_new: ' 쇼핑 >  주방  용품 ' });
+      expect(otherAlternatives(ok).map(o => [o.kind, o.budget_category, o.sub_category])).toEqual([['new', '쇼핑', '주방 용품']]);
+    });
+
+    test('예전 기록대로 늘 넣던 것이라도 AI가 새 세부카테고리를 권했으면 바로 넣지 않고 고르게 한다', async () => {
+      const db = tripDb();
+      add(db, '스타벅스', 5);
+      const said = '스타벅스 원두 3만원 신한카드';
+      const s = await one(db, {
+        merchant: '스타벅스', detail: '스타벅스', category: '식비 > 커피', category_new: '식비 > 원두',
+        payment_method: '신한카드', payment_mentioned: true, payment_said: '신한카드',
+      }, said);
+      expect(s.sources.category).toBe('history');
+      expect(splitFamiliar(db, [s], 'text', { said }).review[0].reason).toBe('맞는 세부카테고리가 없어 새로 만들기를 권해요 — 골라 주세요');
+    });
   });
 
   test("가게와 메뉴를 말했고('스타벅스 아메리카노') AI 분류가 그 가게의 예전 기록과 같으면 늘 가던 가게로 바로 넣는다 — 세부내역은 말한 대로", async () => {

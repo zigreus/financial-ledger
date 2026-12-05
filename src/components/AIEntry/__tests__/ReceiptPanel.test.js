@@ -49,6 +49,7 @@ vi.mock('../SuggestionCard', () => ({
   pickableEvents: () => [],
   showsEventPicker: () => false,
   EventSelect: () => null,
+  newSubHint: () => '',
 }));
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
