@@ -2,7 +2,7 @@
  * @vitest-environment node
  */
 // AI 서버 혼잡(503/529) 시 다시 시도·다른 모델 전환 (B-064)
-import { analyzeWithAI, listModels, pickAlternateModels, AIError, RETRY } from '../aiClient';
+import { analyzeWithAI, listModels, pickAlternateModels, fallbackNote, AIError, RETRY } from '../aiClient';
 
 const GEMINI = { provider: 'gemini', apiKey: 'k', model: 'gemini-flash-latest' };
 const CLAUDE = { provider: 'claude', apiKey: 'k', model: 'claude-sonnet-5-5' };
@@ -79,7 +79,12 @@ test('계속 붐비면 이 키로 쓸 수 있는 다른 안정판 모델로 바�
   expect(calls(fetch, 'gemini-3.8-flash')).toBe(0);       // 별칭이 가리킬 가능성이 큰 최신 안정판은 맨 뒤
   expect(calls(fetch, 'gemini-3.6-flash')).toBe(2);       // 대신 쓰는 모델은 1번만 더
   expect(progress).toContain('gemini-flash-latest이(가) 붐벼서 gemini-3.4-flash(으)로 시도하는 중…');
-  expect(infos).toEqual([{ modelUsed: 'gemini-3.4-flash', requestedModel: 'gemini-flash-latest' }]);
+  expect(infos).toEqual([{
+    modelUsed: 'gemini-3.4-flash', requestedModel: 'gemini-flash-latest', reason: 'overloaded',
+    note: 'gemini-flash-latest이(가) 붐벼서 gemini-3.4-flash(으)로',
+  }]);
+  expect(fallbackNote(infos[0], '읽었습니다')).toBe('gemini-flash-latest이(가) 붐벼서 gemini-3.4-flash(으)로 읽었습니다');
+  expect(fallbackNote(null, '읽었습니다')).toBe('');
 });
 
 test('모두 붐비면 사용량 문제가 아니라고 알려 준다', async () => {
@@ -109,33 +114,90 @@ test('분당 한도(429)는 서버가 짧게 기다리라고 할 때만 한 번 
   expect(await analyzeWithAI({ ...BASE, ai: GEMINI, onProgress: m => progress.push(m) })).toEqual({ ok: 1 });
   expect(progress).toEqual(['분당 사용 한도에 걸려 잠깐 기다렸다 다시 보냅니다…']);
 
-  global.fetch = route({ 'gemini-flash-latest': () => reply(429, { error: { message: 'Quota exceeded for today' } }) });
+  global.fetch = route({
+    'gemini-flash-latest': () => reply(429, { error: { message: 'Quota exceeded for today' } }),
+    list: ONLY_OWN,
+  });
   const err = await analyzeWithAI({ ...BASE, ai: GEMINI }).catch(e => e);
   expect(err.kind).toBe('quota');
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(calls(fetch, 'gemini-flash-latest')).toBe(1);
 });
+
+// 대신 쓸 다른 모델이 없는 키 — Gemini 한도는 모델마다 따로 세어 다른 모델을 찾아보지만, 고른 모델뿐이면 처음 오류를 그대로 알린다
+const ONLY_OWN = () => modelList(['gemini-flash-latest']);
+const noWaitMessage = progress => !progress.some(m => m.includes('기다렸다'));
 
 test('하루 한도(PerDay)는 RetryInfo가 있어도 기다리지 않고 오늘 한도라고 알린다', async () => {
   global.fetch = route({
     'gemini-flash-latest': () => limited(quotaFailure('GenerateRequestsPerDayPerProjectPerModel-FreeTier'), retryInfo('2s')),
+    list: ONLY_OWN,
   });
   const progress = [];
   const started = Date.now();
   const err = await analyzeWithAI({ ...BASE, ai: GEMINI, onProgress: m => progress.push(m) }).catch(e => e);
   expect(Date.now() - started).toBeLessThan(1000);
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(progress).toEqual([]);
+  expect(calls(fetch, 'gemini-flash-latest')).toBe(1);
+  expect(noWaitMessage(progress)).toBe(true);
   expect(err.kind).toBe('quota');
   expect(err.message).toContain('오늘');
   expect(err.message).not.toContain('1분');
 });
 
+describe('Gemini 한도는 모델마다 따로 센다 — 한도에 걸리면 같은 등급·더 싼 다른 모델로 바꾼다', () => {
+  const LIST = () => modelList(['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro']);
+
+  test('하루 한도를 다 쓴 모델 대신 다른 모델로 읽고, 어떤 모델이 왜 대신 답했는지 알려 준다', async () => {
+    global.fetch = route({
+      'gemini-flash-latest': () => limited(quotaFailure('GenerateRequestsPerDayPerProjectPerModel-FreeTier')),
+      list: LIST,
+      'gemini-3.6-flash': () => ok({ total: 3 }),
+    });
+    const infos = [];
+    const out = await analyzeWithAI({ ...BASE, ai: GEMINI, onProgress: (m, info) => { if (info) infos.push(info); } });
+    expect(out).toEqual({ total: 3 });
+    expect(calls(fetch, 'gemini-flash-latest')).toBe(1); // 하루 한도는 기다리지도 다시 보내지도 않는다
+    expect(calls(fetch, 'gemini-3.1-pro')).toBe(0);      // 더 비싼 등급으로는 바꾸지 않는다
+    expect(infos).toEqual([expect.objectContaining({
+      modelUsed: 'gemini-3.6-flash', reason: 'quota', note: 'gemini-flash-latest의 사용 한도에 걸려 gemini-3.6-flash(으)로',
+    })]);
+  });
+
+  test('무료로 못 쓰는 모델(limit: 0)이면 무료로 쓸 수 있는 싼 모델로 바꾼다', async () => {
+    const PRO = { ...GEMINI, model: 'gemini-3.1-pro' };
+    global.fetch = route({
+      'gemini-3.1-pro': () => reply(429, { error: { message: 'Quota exceeded for metric: free_tier_requests, limit: 0, model: gemini-3.1-pro' } }),
+      list: LIST,
+      'gemini-3.8-flash': () => ok({ total: 4 }),
+    });
+    expect(await analyzeWithAI({ ...BASE, ai: PRO })).toEqual({ total: 4 });
+  });
+
+  test('다른 모델도 모두 한도에 걸리면 처음 오류에 어느 모델로도 안 됐는지 덧붙여 알린다', async () => {
+    const day = () => limited(quotaFailure('GenerateRequestsPerDayPerProjectPerModel-FreeTier'));
+    global.fetch = route({
+      'gemini-flash-latest': day, list: LIST, 'gemini-3.8-flash': day, 'gemini-3.6-flash': day, 'gemini-3.5-flash-lite': day,
+    });
+    const err = await analyzeWithAI({ ...BASE, ai: GEMINI }).catch(e => e);
+    expect(err.kind).toBe('quota');
+    expect(err.message).toContain('오늘 Gemini 사용 한도를 다 썼습니다');
+    expect(err.message).toContain('다른 모델 gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.8-flash(으)로도 되지 않았습니다');
+  });
+
+  test('Claude 한도(429)는 다른 모델로 바꾸지 않는다', async () => {
+    global.fetch = vi.fn(() => reply(429, { type: 'error', error: { type: 'rate_limit_error', message: 'rate' } }));
+    const err = await analyzeWithAI({ ...BASE, ai: CLAUDE }).catch(e => e);
+    expect(err.kind).toBe('quota');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 test('분당 한도로 30초 넘게 기다리라고 하면 기다리지 않고 몇 초 뒤인지 알린다', async () => {
   global.fetch = route({
     'gemini-flash-latest': () => limited(quotaFailure('GenerateRequestsPerMinutePerProjectPerModel-FreeTier'), retryInfo('41.2s')),
+    list: ONLY_OWN,
   });
   const err = await analyzeWithAI({ ...BASE, ai: GEMINI }).catch(e => e);
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(calls(fetch, 'gemini-flash-latest')).toBe(1);
   expect(err.kind).toBe('quota');
   expect(err.message).toContain('분당');
   expect(err.message).toContain('42초쯤');
@@ -244,20 +306,24 @@ describe('대신 쓰는 모델이 내용 때문에·인터넷 문제로 실패�
 });
 
 describe('처음 고른 모델의 붐빔이 아닌 오류는 모델을 바꾸지 않는다', () => {
+  // 사용자가 직접 고른 모델 (기본 모델이 아니다 — 기본 모델을 회사가 내린 경우는 아래 따로)
+  const CHOSEN = { ...GEMINI, model: 'gemini-3.8-flash' };
   test.each([
-    ['404 (모델 없음)', () => reply(404, { error: { message: 'models/x is not found' } }), 'model'],
-    ['키와 무관한 400', () => reply(400, { error: { message: 'Invalid JSON payload', status: 'INVALID_ARGUMENT' } }), 'unknown'],
-    ['응답 해석 실패', () => reply(200, { candidates: [{ content: { parts: [{ text: 'not json' }] } }] }), 'parse'],
-    ['너무 길어 끊김', () => reply(200, { candidates: [{ finishReason: 'MAX_TOKENS' }] }), 'content'],
-  ])('%s', async (_, failure, kind) => {
+    ['404 (모델 없음)', () => reply(404, { error: { message: 'models/x is not found' } }), 'model', 1],
+    ['키와 무관한 400', () => reply(400, { error: { message: 'Invalid JSON payload', status: 'INVALID_ARGUMENT' } }), 'unknown', 1],
+    // 빈 답·알아볼 수 없는 답은 같은 모델로 한 번만 더 묻는다 (Gemini·DeepSeek이 가끔 빈 답을 준다)
+    ['응답 해석 실패', () => reply(200, { candidates: [{ content: { parts: [{ text: 'not json' }] } }] }), 'parse', 2],
+    ['너무 길어 끊김', () => reply(200, { candidates: [{ finishReason: 'MAX_TOKENS' }] }), 'content', 1],
+  ])('%s', async (_, failure, kind, times) => {
     global.fetch = route({
-      'gemini-flash-latest': failure,
-      list: () => modelList(['gemini-flash-latest', 'gemini-3.6-flash']),
+      'gemini-3.8-flash': failure,
+      list: () => modelList(['gemini-3.8-flash', 'gemini-3.6-flash']),
       'gemini-3.6-flash': () => ok({ total: 1 }),
     });
-    const err = await analyzeWithAI({ ...BASE, ai: GEMINI }).catch(e => e);
+    const err = await analyzeWithAI({ ...BASE, ai: CHOSEN }).catch(e => e);
     expect(err.kind).toBe(kind);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(calls(fetch, 'gemini-3.8-flash')).toBe(times);
+    expect(fetch).toHaveBeenCalledTimes(times);
     expect(listCalls(fetch)).toBe(0);
   });
 });
@@ -266,11 +332,12 @@ describe('429 안내 문구 (Gemini)', () => {
   test('limit: 0이면 무료로 쓸 수 없는 모델이라고 알리고 기다리지 않는다', async () => {
     global.fetch = route({
       'gemini-flash-latest': () => reply(429, { error: { code: 429, message: 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-2.5-pro', details: [retryInfo('3s')] } }),
+      list: ONLY_OWN,
     });
     const started = Date.now();
     const err = await analyzeWithAI({ ...BASE, ai: GEMINI }).catch(e => e);
     expect(Date.now() - started).toBeLessThan(1000);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(calls(fetch, 'gemini-flash-latest')).toBe(1);
     expect(err.kind).toBe('quota');
     expect(err.message).toContain('무료로 쓸 수 없습니다');
     expect(err.message).not.toContain('채워집니다');
@@ -413,7 +480,10 @@ describe('Claude', () => {
       'claude-sonnet-5-5', 'claude-sonnet-5-5',
       'claude-sonnet-5-20260301',
     ]);
-    expect(infos).toEqual([{ modelUsed: 'claude-sonnet-5-20260301', requestedModel: 'claude-sonnet-4-5' }]);
+    expect(infos).toEqual([{
+      modelUsed: 'claude-sonnet-5-20260301', requestedModel: 'claude-sonnet-4-5', reason: 'overloaded',
+      note: 'claude-sonnet-4-5이(가) 붐벼서 claude-sonnet-5-20260301(으)로',
+    }]);
   });
 
   test('가장 새 버전을 골랐으면 대신 쓸 모델이 없다 (옛 버전은 더 비싸다) — 붐빔을 그대로 알린다', async () => {

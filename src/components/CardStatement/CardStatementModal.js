@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   getPaymentMethods, updateTransaction, deleteTransaction, getSplitGroupTransactions, withTransaction,
 } from '../../services/dbManager';
-import { activeAI, PROVIDERS } from '../../services/aiClient';
+import { activeAI, providerName, fallbackNote } from '../../services/aiClient';
 import { prepareDocuments } from '../../services/imageUtils';
 import { usePasteImages } from '../../hooks/usePasteImages';
 import { canReadClipboardImages, readClipboardImages, pasteShortcut } from '../../services/clipboardImage';
@@ -201,7 +201,7 @@ export default function CardStatementModal({ db, dataVersion, onChanged, onClose
         onProgress: (msg, info) => {
           if (controller.signal.aborted) return;
           if (info?.modelUsed) {
-            if (info.modelUsed !== ai.model) modelNote = `${ai.model}이(가) 붐벼서 ${info.modelUsed}(으)로 읽었습니다`;
+            if (info.note) modelNote = fallbackNote(info, '읽었습니다');
           } else {
             setProgress(msg);
           }
@@ -292,7 +292,7 @@ export default function CardStatementModal({ db, dataVersion, onChanged, onClose
   };
 
   const ai = activeAI();
-  const providerLabel = ai ? PROVIDERS[ai.provider].label.split(' ')[0] : '';
+  const providerLabel = ai ? providerName(ai.provider) : '';
 
   // ── 단계별 화면 ──
   let body;

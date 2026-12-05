@@ -99,7 +99,7 @@ test('다른 모델이 대신 읽으면 결과 화면에 그 모델을 알려 �
   analyzePhotos.mockImplementation(({ onProgress }) => {
     onProgress(BUSY);
     onProgress('gemini-flash-latest이(가) 붐벼서 gemini-2.5-flash(으)로 답을 받았습니다', {
-      modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest',
+      modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest', reason: 'overloaded', note: 'gemini-flash-latest이(가) 붐벼서 gemini-2.5-flash(으)로',
     });
     return answer.promise;
   });
@@ -118,7 +118,7 @@ test('새 사진을 고르면 이전 사진의 진행 문구와 대신 읽은 �
   // 첫 사진: 다른 모델이 대신 읽어 안내가 붙는다
   preparePhotos.mockResolvedValue(IMAGE);
   analyzePhotos.mockImplementationOnce(async ({ onProgress }) => {
-    onProgress('…', { modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest' });
+    onProgress('…', { modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest', reason: 'overloaded', note: 'gemini-flash-latest이(가) 붐벼서 gemini-2.5-flash(으)로' });
     return one(SUGGESTION);
   });
   await render({ name: 'a.jpg', type: 'image/jpeg' });

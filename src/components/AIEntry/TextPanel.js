@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { activeAI, PROVIDERS } from '../../services/aiClient';
+import { activeAI, providerName, fallbackNote } from '../../services/aiClient';
 import { isCarriedSubject, isCarriedSubjectWarning, parseTextEntry, UNCLEAR } from '../../services/textEntry';
 import {
   alternativePatch, applyAlternative, isSpokenPaymentWarning, isSuggestionComplete, normalizeName, suggestionName, suggestionToTransaction,
@@ -143,7 +143,7 @@ export default function TextPanel({
         onProgress: (msg, info) => {
           if (controller.signal.aborted) return;
           if (info?.modelUsed) {
-            if (info.modelUsed !== ai.model) setModelNote(`${ai.model}이(가) 붐벼서 ${info.modelUsed}(으)로 정리했습니다`);
+            if (info.note) setModelNote(fallbackNote(info, '정리했습니다'));
           } else {
             setProgress(msg);
           }
@@ -325,7 +325,7 @@ export default function TextPanel({
   };
 
   const ai = activeAI();
-  const providerLabel = ai ? PROVIDERS[ai.provider].label.split(' ')[0] : '';
+  const providerLabel = ai ? providerName(ai.provider) : '';
 
   if (phase === 'compose' || phase === 'error') {
     return (

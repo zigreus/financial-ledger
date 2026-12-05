@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-103, I-074
+다음 번호: B-104, I-075
 
 ## 요약표
 
@@ -118,6 +118,7 @@
 | B-100 | ✅ | 중간 | 화면 | 휴대폰에서 ✨ AI 창을 열면 창이 화면 위로 크게 밀려 올라가 입력 칸이 잘 안 보일 때가 있음 |
 | B-101 | ✅ | 중간 | AI 입력 | 말로 입력에 '아버지 23일 5000, 25일 7000, 8000 2건'이라고 쓰면 25일 두 건에는 아버지(분류)가 빠짐 |
 | B-102 | ✅ | 중간 | AI 입력 | 말로 입력에 '다음주 화요일 24만원 커튼 현금결제 예정'처럼 앞날을 말하면 그 날짜를 버리고 오늘로 넣음 |
+| B-103 | ✅ | 높음 | AI | Gemini로 AI 입력이 자주 실패함 — 모델 한도에 걸리면 바로 끝나고, 생각 폭주·빈 답에도 다시 하지 않으며, 실패 원인이 기록에 남지 않음 |
 | I-001 | ✅ | - | 테스트 | 자동 테스트 0개 → dbManager 핵심 로직 테스트 추가 |
 | I-002 | ✅ | - | 정리 | 죽은 코드(trips 테이블·함수, holidays 테이블, 미사용 함수) 정리 |
 | I-003 | ✅ | - | 구조 | 요약 SQL 함수 9개 복붙 → 공통 함수 |
@@ -191,6 +192,7 @@
 | I-071 | ✅ | - | 캘린더 | 일정 입력 창에서 시작일을 골라도 종료일이 비어 있고, 시작일을 옮기면 종료일은 그대로라 기간이 틀어짐 |
 | I-072 | ✅ | - | AI 입력 | 말로·사진으로 외화 결제를 넣을 때 여행 일정에 환율이 없거나 그 통화의 일정이 없으면 원화를 직접 넣어야 함 — 오늘 환율로 원화 채우기 |
 | I-073 | ✅ | - | AI 입력 | 여행 일정의 결제는 세부카테고리가 비고, 꼭 맞는 세부카테고리가 없을 때 비슷한 것이나 새로 만들 것을 권하지 않음 |
+| I-074 | ✅ | - | AI | GPT·Grok·DeepSeek·OpenRouter도 쓰고, 고른 AI가 안 될 때 예비 AI로 한 번 더 |
 
 
 ## 상세
@@ -1113,6 +1115,15 @@
 - 해결: 말로 입력은 1년 안의 앞날을 말한 그대로 넣고(없는 날짜·1년 넘는 앞날만 오늘로 넣고 알림, 앞날짜 거래는 지금처럼 바로 넣지 않고 확인받음), 지시문에 앞날은 그대로·해를 말하지 않은 월/일은 오늘과 가장 가까운 그 날로 세라고 적었다.
 - 파일: src/services/receiptAssistant.js(resolveDate — aheadDays), src/services/textEntry.js(SPOKEN_AHEAD_DAYS·buildTextPrompt 날짜 규칙), src/services/__tests__/textEntry.test.js
 
+### B-103 Gemini로 AI 입력이 자주 실패함 — 모델 한도에 걸리면 바로 끝나고, 생각 폭주·빈 답에도 다시 하지 않으며, 실패 원인이 기록에 남지 않음
+- 상태: ✅ 해결 (2026-12-06)
+- 심각도: 높음
+- 영역: AI
+- 문제: Gemini로 사진·말로 입력·AI 명령을 쓰면 자주 실패한다(사용자 제보). 모델 한도(429)·생각 폭주(MAX_TOKENS)·빈 답이면 다른 방법을 해 보지 않고 바로 끝났고, 왜 실패했는지 문제 알리기에도 남지 않았다.
+- 원인: Gemini 한도는 모델마다 따로 세는데 429(하루·분당·무료 0)에 다른 모델로 바꾸지 않았고, 생각 토큰이 출력 상한을 다 써 답을 못 쓴 것(MAX_TOKENS)을 '내용이 많음'으로 보고 다시 하지 않았으며, 가끔 오는 빈 답도 다시 묻지 않았고, AI 화면의 오류는 오류 기록에 남기지 않았다.
+- 해결: Gemini 429는 혼잡처럼 같은 등급·더 싼 다른 모델로 바꾸고(perModel, 기다리지는 않음), 생각 폭주(생각 토큰이 상한의 절반 이상)는 thinkingLevel low로 한 번 더(그 칸을 모르면 칸 없이), 빈 답·해석 실패는 같은 모델로 한 번 더 묻되(생각을 줄여 다시 물은 뒤에는 묻지 않아 한 분석에 Gemini 요청은 많아야 셋), 실패는 AI·모델·상태 코드와 함께 오류 기록에 남기고(다른 모델·예비 AI가 살린 실패도 '대신 답함'으로, 바뀌는 대기 초는 지워 같은 실패를 한 줄로 셈, 취소·되묻기 제외), 대신 답한 이유(붐빔·한도·예비 AI·내린 모델)를 화면에 알린다(fallbackNote).
+- 파일: src/services/aiClient.js(quotaError perModel·analyzeWith·tryAlternates·callGemini geminiRunaway·withFallbackOptions·noteFailure·fallbackNote), src/components/AIEntry/ReceiptPanel.js·TextPanel.js, src/components/CardStatement/CardStatementModal.js, src/components/SummaryView/MonthlyReport.js, src/components/TransactionList/FilterSummary.js, public/privacy.html(오류 기록), AGENTS.md, 테스트(aiClient·aiProviders(새)·ReceiptPanel·TextPanel·CardStatementModal)
+
 ### I-001 자동 테스트 0개 → dbManager 핵심 로직 테스트 추가
 - 상태: ✅ 해결 (2026-11-07)
 - 영역: 테스트
@@ -1715,3 +1726,12 @@
 - 원인: 앱은 여행 일정의 결제를 여행 카테고리로 옮기는데 AI는 그 사실을 몰라 다른 카테고리(의료 > 병원 등)를 골랐고, 그 세부카테고리가 여행 아래에 없어 비었다. 지시문에 맞는 것이 없을 때의 규칙도 없었다.
 - 해결: 지시문에 여행 일정의 결제는 여행 카테고리 안에서 가장 비슷한 세부카테고리를 고르라고 알리고(여행 일정이 있을 때만), 어느 카테고리인지 알면 '모름' 대신 가장 비슷한 세부카테고리를 고르되 꼭 맞는 것이 없으면 새로 만들 이름을 category_new("카테고리 > 새 이름", 여행 일정의 결제면 여행 안에)로 받는다(말로 입력·사진). 앱은 카테고리가 목록에 있고 같은 이름(띄어쓰기 무시, 숨긴 것 포함)이 없고 20자 이하일 때만 '새로 만들기' 후보로 보이고(여행 일정의 결제면 여행 카테고리 안의 것만), 고르면 '넣을 때 새로 만들어요'라고 알린 뒤 그 거래를 넣을 때 같은 트랜잭션에서 만든다(addTransactionRow — 이대로 넣기·목록 넣기·입력 창 저장 모두, 입력 창은 '저장할 때 새로 만듦'으로 보인다). 고르기만 하고 넣지 않으면 만들지 않는다. 새로 만들기를 권한 건은 바로 넣지 않는다.
 - 파일: src/services/receiptAssistant.js(CATEGORY_NEW_RULE·DESCRIPTION, buildDataContext 여행 카테고리, classify aiNewCategory·proposedSubCategory, pendingNewSub, suggestionToTransaction new_sub_category, ALTERNATIVE_LABEL new), textEntry.js·photoEntry.js(SCHEMA category_new·규칙), quickEntry.js(newSub), src/services/db/masterData.js(ensureSubCategory·addTransactionRow), src/components/App/App.js(거래 넣기), src/components/AIEntry/SuggestionCard.js(newSubHint)·SuggestionItem.js, src/components/TransactionForm/TransactionForm.js·BasicFields.js(새 세부카테고리 유지·저장), 테스트(textEntry·photoEntry·SuggestionCard·txform)
+
+### I-074 GPT·Grok·DeepSeek·OpenRouter도 쓰고, 고른 AI가 안 될 때 예비 AI로 한 번 더
+- 상태: ✅ 해결 (2026-12-06)
+- 심각도: -
+- 영역: AI
+- 문제: AI는 Gemini·Claude만 고를 수 있어, Gemini가 붐비거나 한도에 걸리면 다른 회사 AI로 바꿔 쓸 수 없었다(사용자 요청 — GPT·그록·딥시크 등).
+- 원인: aiClient가 Gemini·Claude 두 API 모양만 알았고, 설정·동기화가 공급자 하나만 고르게 되어 있었다.
+- 해결: GPT(OpenAI)·Grok(xAI)·DeepSeek·OpenRouter(여러 회사 AI)를 OpenAI 호환 Chat Completions 하나로 부르고(사진 data URL·PDF file, JSON은 json_schema strict false — DeepSeek은 json_object+지시문의 스키마, 모델이 거절한 칸은 오류 글이 말한 것만 빼고 한 번 더 하고 그 모델에는 기억해 처음부터 뺌, OpenRouter가 크레딧이 적어 출력 상한만큼 못 낸다는 402면 상한 없이 한 번 더, 보낸 내용이 너무 많은 400은 내용 오류), 공급자마다 읽는 파일(DeepSeek은 flash 모델의 사진만·Grok은 PDF 못 읽음 — 보내지 않고 알림)·결제 오류 안내·모델 목록(대화 모델만, 추천 순)을 나누며, 기본 모델을 회사가 내리면(404) 그 키의 추천 모델로 대신한다(여러 회사 모델이 섞인 OpenRouter는 대신 고르지 않음). xAI가 크레딧 없는 팀을 403으로 알리는 것은 키 오류가 아니라 결제 문제로, OpenRouter 연결 확인은 모델 목록이 키 없이도 받아져 키 확인(/key)부터 한다. 설정에서 예비 AI를 정하면 고른 AI가 붐빔·한도·서버·결제·해석·안전 차단으로 안 되거나 파일을 못 읽을 때 그 AI로 한 번 더 하고(키 오류·인터넷·보낸 내용 문제·되묻기는 넘기지 않음), 예비 AI 선택과 새 공급자 키도 같은 계정 기기끼리 맞추며, 이 버전이 모르는 공급자의 키·고른 공급자·예비 AI 이름은 설정 파일에서 지우지 않는다(설정 파일이 없으면 이 기기의 예비 AI로 시작). 개인정보처리방침·이용약관에 새 회사들(DeepSeek은 중국 서버)과 예비 AI를 적었다. AI 키·AI 고르기는 말로 하면 위험해 AI 명령에는 넣지 않는다(unsupported).
+- 파일: src/services/aiClient.js(PROVIDERS·providerName·activeAI backup·listModels·statusError·sendWithOptions·callCompatible·unreadableFiles·tryBackup), src/services/aiSettingsSync.js(backup·모르는 공급자 보존), src/services/aiCommand.js(unsupported 안내), src/components/AIEntry/AISettingsForm.js·AIEntry.css·TextFollowUp.js·CommandPanel.js(SETTINGS_KINDS unsupported), public/privacy.html·terms.html, AGENTS.md, 테스트(aiProviders(새)·aiSettingsSync·AISettingsForm)

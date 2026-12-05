@@ -251,7 +251,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- add_category / add_sub_category / add_payment_method / add_member: 목록에 새 이름 (setting.name, 세부카테고리는 setting.parent)',
     ...Object.values(MORE_ACTIONS).map(h => h.help),
     '- open: 화면 열기 (setting.key 화면 키)',
-    '- unsupported: 앱이 할 수 없는 요청 — summary에 무엇을 못 하는지 (예: 순서 바꾸기, 여행 정산·환전 기록, 가져오기·내보내기·백업, 공유, AI 키, 로그아웃은 화면에서)',
+    '- unsupported: 앱이 할 수 없는 요청 — summary에 무엇을 못 하는지 (예: 순서 바꾸기, 여행 정산·환전 기록, 가져오기·내보내기·백업, 공유, AI 키·AI 고르기(예비 AI 포함), 로그아웃은 화면에서)',
     '',
     '[규칙]',
     '- 새 지출을 기록하라는 말은 actions가 아니라 entries에 넣는다 (금액·결제수단을 몰라도 넣는다 — 계좌이체로 낸 돈도 지출이다). 계좌 내역에 입금·출금을 적어 달라고 콕 집어 말할 때만 account_tx_add.',

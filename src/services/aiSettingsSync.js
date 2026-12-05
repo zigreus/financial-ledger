@@ -6,6 +6,8 @@
  *   동기화할 때 OneDrive 파일을 먼저 읽어 그 위에 그 항목만 덮어쓴다. 나머지는 OneDrive 값을 받는다.
  *     · 공급자마다 따로 맞춘다 — PC에서 Gemini 키를 저장해도 휴대폰에서 넣은 Claude 키는 그대로다
  *     · 키를 지운 것도 '바뀐 항목'으로 올라가 다른 기기에서도 지워지고, 지운 시각(changedAt)을 남겨 되살리지 않는다
+ *     · 고른 공급자(provider)·예비 AI(backup)도 바꾼 기기의 값이 올라간다 (I-074)
+ * - 이 버전이 모르는 공급자(앞으로 더할 공급자)의 키·모델은 파일에 그대로 남긴다 — 그 공급자를 아는 새 버전 기기의 키를 지우지 않게
  * - OneDrive에 그 공급자 키가 없고 지운 기록도 없으면 이 기기 키로 채운다 — 예전 버전에서 PC에 넣어 둔 키도 이렇게 퍼진다
  * - 설정은 마지막으로 맞춘 계정(owner)에 묶인다. 다른 계정으로 로그인하면 이 기기 설정을 올리지 않고 버린다
  * - 동기화는 한 번에 하나씩(줄 세움). 기다리는 사이 사용자가 저장한 것은 덮어쓰지 않고 다음 차례에 올린다.
@@ -60,25 +62,54 @@ function bindToAccount(id) {
 const blank = () => Object.fromEntries(PROVIDER_NAMES.map(p => [p, '']));
 const zeros = () => Object.fromEntries(PROVIDER_NAMES.map(p => [p, 0]));
 
-/** OneDrive 파일 → { provider, keys, models, changedAt }. 알아볼 수 없으면 null — 없는 것으로 본다 */
+const asObject = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+/** 이 버전이 모르는 공급자의 칸만 — 파일에 다시 쓸 때 그대로 남긴다 */
+const unknownOf = obj => Object.fromEntries(Object.entries(asObject(obj)).filter(([p]) => !PROVIDERS[p]));
+
+/** OneDrive 파일 → { provider, backup, keys, models, changedAt, extra }. 알아볼 수 없으면 null — 없는 것으로 본다 */
 function fromFile(raw) {
   if (!raw || typeof raw !== 'object' || !raw.keys || typeof raw.keys !== 'object') return null;
   const c = normalizeAIConfig(raw);
-  const at = raw.changedAt && typeof raw.changedAt === 'object' ? raw.changedAt : {};
+  const at = asObject(raw.changedAt);
   return {
     provider: c.provider,
+    backup: c.backup,
     keys: c.keys,
     models: c.models,
     changedAt: Object.fromEntries(PROVIDER_NAMES.map(p => [p, Number(at[p]) > 0 ? Number(at[p]) : 0])),
+    extra: {
+      keys: unknownOf(raw.keys),
+      models: unknownOf(raw.models),
+      changedAt: unknownOf(raw.changedAt),
+      // 새 버전 기기가 고른, 이 버전이 모르는 공급자 — 이 기기가 바꾸지 않았으면 파일에 그대로 둔다
+      provider: unknownName(raw.provider),
+      backup: unknownName(raw.backup),
+    },
   };
 }
+/** 이 버전이 모르는 공급자 이름이면 그 이름, 아니면 '' */
+function unknownName(v) {
+  return typeof v === 'string' && /^[a-z0-9_-]{1,40}$/i.test(v) && !PROVIDERS[v] ? v : '';
+}
 
-// updatedAt은 이 기능의 첫 버전(시각 비교)을 아직 쓰는 기기가 이 파일을 최신으로 보고 받아 가도록 남긴다
-const toFile = s => ({
-  version: 2, provider: s.provider, keys: s.keys, models: s.models, changedAt: s.changedAt, updatedAt: Date.now(),
+const NO_EXTRA = { keys: {}, models: {}, changedAt: {}, provider: '', backup: '' };
+// updatedAt은 이 기능의 첫 버전(시각 비교)을 아직 쓰는 기기가 이 파일을 최신으로 보고 받아 가도록 남긴다.
+// 모르는 공급자의 칸(extra)을 먼저 깔고 아는 공급자 값으로 덮는다
+const toFile = (s, extra = NO_EXTRA) => ({
+  version: 2,
+  provider: s.provider,
+  backup: s.backup,
+  keys: { ...extra.keys, ...s.keys },
+  models: { ...extra.models, ...s.models },
+  changedAt: { ...extra.changedAt, ...s.changedAt },
+  updatedAt: Date.now(),
 });
 
-const valueOf = (c, f) => (f === 'provider' ? c.provider : `${c.keys[f]}\n${c.models[f]}`);
+const valueOf = (c, f) => {
+  if (f === 'provider') return c.provider;
+  if (f === 'backup') return c.backup || '';
+  return `${c.keys[f]}\n${c.models[f]}`;
+};
 const hasKey = c => PROVIDER_NAMES.some(p => c.keys[p]);
 const sameFile = (a, b) => AI_FIELDS.every(f => valueOf(a, f) === valueOf(b, f))
   && PROVIDER_NAMES.every(p => a.changedAt[p] === b.changedAt[p]);
@@ -118,8 +149,11 @@ async function syncOnce(io, epoch) {
   const local = getAIConfig();
   if (local.epoch !== epoch || (io.account && local.owner !== io.account)) return 'cancelled';
 
-  const base = cloud || { provider: local.provider, keys: blank(), models: blank(), changedAt: zeros() };
-  const merged = { provider: base.provider, keys: { ...base.keys }, models: { ...base.models }, changedAt: { ...base.changedAt } };
+  // 파일이 없거나 알아볼 수 없으면 이 기기의 선택(공급자·예비 AI)으로 시작한다
+  const base = cloud || { provider: local.provider, backup: local.backup, keys: blank(), models: blank(), changedAt: zeros() };
+  const merged = {
+    provider: base.provider, backup: base.backup, keys: { ...base.keys }, models: { ...base.models }, changedAt: { ...base.changedAt },
+  };
   const now = Date.now();
   for (const p of PROVIDER_NAMES) {
     if (local.pending[p]) {
@@ -133,7 +167,12 @@ async function syncOnce(io, epoch) {
     }
   }
   if (local.pending.provider) merged.provider = local.provider;
-  if (!merged.keys[merged.provider] && !merged.changedAt[merged.provider]) {
+  if (local.pending.backup) merged.backup = local.backup;
+  // 파일의 공급자가 이 버전이 모르는 것(새 버전 기기가 고름)이고 이 기기가 바꾸지 않았으면 파일에는 그 이름을 그대로 둔다
+  const extra = cloud ? cloud.extra : NO_EXTRA;
+  const keepProvider = !!extra.provider && !local.pending.provider;
+  const keepBackup = !!extra.backup && !local.pending.backup;
+  if (!keepProvider && !merged.keys[merged.provider] && !merged.changedAt[merged.provider]) {
     // 고른 공급자에 키를 넣은 적이 없으면 키가 있는 공급자로 (예전 버전에서 기기마다 다른 공급자를 쓰던 경우).
     // 일부러 지운 경우(changedAt)는 바꾸지 않는다 — 사용량만큼 과금되는 다른 공급자로 몰래 넘어가지 않게
     const withKey = PROVIDER_NAMES.find(p => merged.keys[p]);
@@ -141,7 +180,11 @@ async function syncOnce(io, epoch) {
   }
 
   const write = cloud ? !sameFile(merged, cloud) : hasKey(merged) || Object.keys(local.pending).length > 0;
-  if (write) await io.write(toFile(merged), version);
+  if (write) {
+    await io.write(toFile({
+      ...merged, provider: keepProvider ? extra.provider : merged.provider, backup: keepBackup ? extra.backup : merged.backup,
+    }, extra), version);
+  }
 
   const latest = getAIConfig();
   // 그 사이 로그아웃하며 키를 지웠거나 다른 계정으로 바뀌었으면 받아 온 값을 이 기기에 넣지 않는다
@@ -153,12 +196,13 @@ async function syncOnce(io, epoch) {
 
   // 맞춘 값으로 바꾸되, 기다리는 사이 사용자가 또 바꾼 항목은 그대로 두고 다음 동기화에서 올린다
   const next = {
-    provider: here, keys: { ...merged.keys }, models: { ...merged.models },
+    provider: here, backup: merged.backup, keys: { ...merged.keys }, models: { ...merged.models },
     owner: io.account || latest.owner, pending: {}, epoch: latest.epoch,
   };
   for (const f of AI_FIELDS) {
     if (!latest.pending[f] || valueOf(latest, f) === valueOf(local, f)) continue;
     if (f === 'provider') next.provider = latest.provider;
+    else if (f === 'backup') next.backup = latest.backup;
     else { next.keys[f] = latest.keys[f]; next.models[f] = latest.models[f]; }
     next.pending[f] = true;
   }

@@ -6,9 +6,11 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import AISettingsForm from '../AISettingsForm';
-import { getAIConfig, updateAIConfig } from '../../../services/aiClient';
+import { getAIConfig, updateAIConfig, PROVIDERS } from '../../../services/aiClient';
 import { syncAISettings, setAISyncAccount } from '../../../services/aiSettingsSync';
 import { ConflictError } from '../../../services/storage/provider';
+// 공급자마다 키 칸이 있다 — 넣지 않은 공급자는 빈 값
+const allKeys = k => ({ ...Object.fromEntries(Object.keys(PROVIDERS).map(p => [p, ''])), ...k });
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -99,7 +101,7 @@ test('입력하던 키는 받아 온 값으로 덮어쓰지 않고, 저장하면
 
   await act(async () => { button(c, '저장').click(); });
   await flush();
-  expect(cloud.keys).toEqual({ gemini: 'TYPED', claude: 'C2' });     // 손대지 않은 Claude 키는 받아 온 그대로
+  expect(cloud.keys).toEqual(allKeys({ gemini: 'TYPED', claude: 'C2' }));     // 손대지 않은 Claude 키는 받아 온 그대로
   expect(cloud.provider).toBe('gemini');
   expect(getAIConfig().pending).toEqual({});
 });
@@ -131,9 +133,9 @@ test('다른 공급자 칸에 넣던 키도 저장할 때 버리지 않는다', 
   await act(async () => { type(keyInput(c), 'C-NEW'); });               // Claude 칸
   await act(async () => { button(c, '저장').click(); });
   await flush();
-  expect(getAIConfig().keys).toEqual({ gemini: 'G-NEW', claude: 'C-NEW' });
+  expect(getAIConfig().keys).toEqual(allKeys({ gemini: 'G-NEW', claude: 'C-NEW' }));
   expect(getAIConfig().provider).toBe('claude');
-  expect(cloud.keys).toEqual({ gemini: 'G-NEW', claude: 'C-NEW' });
+  expect(cloud.keys).toEqual(allKeys({ gemini: 'G-NEW', claude: 'C-NEW' }));
 });
 
 test('어디에도 키가 없으면 다른 기기에서 넣는 방법을 알려 준다', async () => {
@@ -152,6 +154,63 @@ test('다른 공급자 칸을 비워 둔 채 저장해도 그 키를 지우지 �
   await act(async () => { type(keyInput(c), 'C-NEW'); });
   await act(async () => { button(c, '저장').click(); });
   await flush();
-  expect(getAIConfig().keys).toEqual({ gemini: 'G', claude: 'C-NEW' });
-  expect(cloud.keys).toEqual({ gemini: 'G', claude: 'C-NEW' });
+  expect(getAIConfig().keys).toEqual(allKeys({ gemini: 'G', claude: 'C-NEW' }));
+  expect(cloud.keys).toEqual(allKeys({ gemini: 'G', claude: 'C-NEW' }));
+});
+
+describe('공급자 여섯·예비 AI (I-074)', () => {
+  const backupSelect = c => c.querySelector('#ai-backup');
+  function choose(select, value) {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  test('GPT·Grok·DeepSeek·OpenRouter를 고를 수 있고, 공급자마다 주의할 점을 보여 준다', async () => {
+    const c = await render();
+    await flush();
+    ['Gemini', 'Claude', 'GPT', 'Grok', 'DeepSeek', 'OpenRouter'].forEach(n => expect(button(c, n)).toBeTruthy());
+    await act(async () => { button(c, 'DeepSeek').click(); });
+    expect(keyInput(c).placeholder).toBe('sk-…');
+    expect(c.textContent).toContain('사진은 deepseek-flash 모델만 읽고 PDF는 읽지 못합니다');
+    expect(c.textContent).toContain('중국에 있는 서버');
+  });
+
+  test('예비 AI는 키를 저장해 둔 다른 공급자만 고를 수 있고, 고르면 모든 기기에 올라간다', async () => {
+    updateAIConfig({ keys: { gemini: 'G', openai: 'O' } });
+    await syncAISettings();
+    const c = await render();
+    await flush();
+    const select = backupSelect(c);
+    const option = v => [...select.options].find(o => o.value === v);
+    expect(option('gemini')).toBeUndefined();               // 고른 AI 자신은 없다
+    expect(option('openai').disabled).toBe(false);
+    expect(option('grok').disabled).toBe(true);             // 키가 없다
+    expect(option('grok').textContent).toContain('키를 먼저 저장하세요');
+
+    await act(async () => { choose(select, 'openai'); });
+    await act(async () => { button(c, '저장').click(); });
+    await flush();
+    expect(getAIConfig().backup).toBe('openai');
+    expect(cloud.backup).toBe('openai');
+  });
+
+  test('예비 AI로 정한 공급자를 고른 AI로 바꾸면 예비 AI는 비운다', async () => {
+    updateAIConfig({ backup: 'openai', keys: { gemini: 'G', openai: 'O' } });
+    await syncAISettings();
+    const c = await render();
+    await flush();
+    expect(backupSelect(c).value).toBe('openai');
+    await act(async () => { button(c, 'GPT').click(); });
+    expect(backupSelect(c).value).toBe('');
+    await act(async () => { button(c, '저장').click(); });
+    await flush();
+    expect(getAIConfig()).toMatchObject({ provider: 'openai', backup: '' });
+    expect(cloud).toMatchObject({ provider: 'openai', backup: '' });
+  });
+
+  test('처음 쓸 때의 짧은 설정(compact)에는 예비 AI를 보이지 않는다', async () => {
+    const c = await render({ compact: true, onSaved: () => {} });
+    await flush();
+    expect(backupSelect(c)).toBeNull();
+  });
 });

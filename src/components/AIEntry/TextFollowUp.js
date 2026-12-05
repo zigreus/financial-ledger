@@ -242,7 +242,7 @@ export function SaidSoFar({ text, followUps }) {
 }
 
 // 설정 화면에서 고칠 수 있는 오류 (키·모델·한도·크레딧) — 덧붙여 다시 정리·읽기가 실패했을 때 'AI 설정' 버튼을 보인다
-export const SETTINGS_KINDS = new Set(['auth', 'model', 'quota', 'billing']);
+export const SETTINGS_KINDS = new Set(['auth', 'model', 'quota', 'billing', 'unsupported']);
 
 /**
  * 덧붙여 말하기 상자.

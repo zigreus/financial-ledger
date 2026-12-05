@@ -4,7 +4,7 @@ import { parseCommand, buildPlan, isRunnable } from '../../services/aiCommand';
 import './AIEntry.css';
 
 // 설정 화면에서 고칠 수 있는 오류 (키·모델·한도·크레딧)
-const SETTINGS_KINDS = new Set(['auth', 'model', 'quota', 'billing']);
+const SETTINGS_KINDS = new Set(['auth', 'model', 'quota', 'billing', 'unsupported']);
 
 /**
  * AI 명령 (I-051) — 말한 글을 할 일로 읽어 보여 주고 실행한다.

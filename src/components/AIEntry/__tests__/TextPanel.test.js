@@ -20,7 +20,7 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 
 const NOTE = 'gemini-flash-latest이(가) 붐벼서 gemini-2.5-flash(으)로 정리했습니다';
 const BUSY = '서버가 붐벼서 다시 시도하는 중… (1/2)';
-const USED = { modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest' };
+const USED = { modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest', reason: 'overloaded', note: 'gemini-flash-latest이(가) 붐벼서 gemini-2.5-flash(으)로' };
 const entry = (detail, amount) => ({ detail, amount });
 
 let container;

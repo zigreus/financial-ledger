@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { activeAI } from '../../services/aiClient';
+import { activeAI, fallbackNote } from '../../services/aiClient';
 import { formatAmount } from '../../services/formulaEvaluator';
 import { summarizeTransactions, summarizeWithAI, shareOf } from '../../services/txSummary';
 import { categoryColor } from '../common/categoryColor';
@@ -41,7 +41,7 @@ export default function FilterSummary({ transactions, filterText, filterKey, onO
         onProgress: (msg, info) => {
           if (controller.signal.aborted) return;
           if (info?.modelUsed) {
-            if (info.modelUsed !== config.model) setAi(s => ({ ...s, modelNote: `${config.model}이(가) 붐벼서 ${info.modelUsed}(으)로 요약했습니다` }));
+            if (info.note) setAi(s => ({ ...s, modelNote: fallbackNote(info, '요약했습니다') }));
           } else {
             setAi(s => ({ ...s, progress: msg }));
           }

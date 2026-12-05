@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getMonthlyReport, reportAvgLabel, reportSoFarLabel } from '../../services/dbManager';
-import { activeAI } from '../../services/aiClient';
+import { activeAI, fallbackNote } from '../../services/aiClient';
 import { polishReportWithAI } from '../../services/monthlyReportAI';
 import { formatAmount } from '../../services/formulaEvaluator';
 import { useDbSnapshot } from '../../hooks/useDbSnapshot';
@@ -67,7 +67,7 @@ export default function MonthlyReport({ db, dataVersion, month, months, onMonthC
         onProgress: (msg, info) => {
           if (controller.signal.aborted) return;
           if (info?.modelUsed) {
-            if (info.modelUsed !== config.model) setAi(s => ({ ...s, modelNote: `${config.model}이(가) 붐벼서 ${info.modelUsed}(으)로 정리했습니다` }));
+            if (info.note) setAi(s => ({ ...s, modelNote: fallbackNote(info, '정리했습니다') }));
           } else {
             setAi(s => ({ ...s, progress: msg }));
           }

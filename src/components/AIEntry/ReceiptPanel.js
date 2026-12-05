@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { activeAI, PROVIDERS } from '../../services/aiClient';
+import { activeAI, providerName, fallbackNote } from '../../services/aiClient';
 import {
   suggestionToTransaction, isSuggestionComplete, alternativePatch, applyAlternative, normalizeName,
 } from '../../services/receiptAssistant';
@@ -361,7 +361,7 @@ export default function ReceiptPanel({
         onProgress: (msg, info) => {
           if (controller.signal.aborted) return;
           if (info?.modelUsed) {
-            usedNote = info.modelUsed !== ai.model ? `${ai.model}이(가) 붐벼서 ${info.modelUsed}(으)로 읽었습니다` : '';
+            usedNote = fallbackNote(info, '읽었습니다');
           } else {
             setProgress(msg);
           }
@@ -571,7 +571,7 @@ export default function ReceiptPanel({
   };
 
   const ai = activeAI();
-  const providerLabel = ai ? PROVIDERS[ai.provider].label.split(' ')[0] : '';
+  const providerLabel = ai ? providerName(ai.provider) : '';
   const count = files ? files.length : 0;
   const previews = prepared ? prepared.previews : [];
   const pending = addition.trim() !== '';

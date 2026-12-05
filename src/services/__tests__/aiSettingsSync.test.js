@@ -3,11 +3,13 @@
  */
 // AI 설정(API 키) 기기 간 공유 — OneDrive의 별도 설정 파일 (I-015, B-071)
 import { InteractionRequiredAuthError } from '@azure/msal-browser';
-import { getAIConfig, updateAIConfig, clearAIKeys, activeAI } from '../aiClient';
+import { getAIConfig, updateAIConfig, clearAIKeys, activeAI, PROVIDERS } from '../aiClient';
 import { syncAISettings, setAISyncAccount, onAISettingsPulled } from '../aiSettingsSync';
 import { ConflictError } from '../storage/provider';
 import { createOneDriveStorage } from '../storage/oneDrive';
 import { createMemoryStorage } from '../storage/memory';
+// 공급자마다 키 칸이 있다 — 넣지 않은 공급자는 빈 값
+const allKeys = k => ({ ...Object.fromEntries(Object.keys(PROVIDERS).map(p => [p, ''])), ...k });
 
 const KEY = 'ai_receipt_config';
 
@@ -90,14 +92,14 @@ test('기기마다 다른 공급자 키를 넣어 두었으면 둘 다 남는다
   onDevice('phone');
   legacyKey('claude', 'C');
   await syncAISettings(file.as('me'));
-  expect(getAIConfig().keys).toEqual({ gemini: 'G', claude: 'C' });
-  expect(file.data.keys).toEqual({ gemini: 'G', claude: 'C' });
+  expect(getAIConfig().keys).toEqual(allKeys({ gemini: 'G', claude: 'C' }));
+  expect(file.data.keys).toEqual(allKeys({ gemini: 'G', claude: 'C' }));
 
   // 오래 열어 둔 PC에서 Gemini 모델만 바꿔 저장해도 휴대폰의 Claude 키를 지우지 않는다
   onDevice('pc');
   updateAIConfig({ models: { gemini: 'gemini-pro-latest' } });
   await syncAISettings(file.as('me'));
-  expect(file.data.keys).toEqual({ gemini: 'G', claude: 'C' });
+  expect(file.data.keys).toEqual(allKeys({ gemini: 'G', claude: 'C' }));
   expect(file.data.models.gemini).toBe('gemini-pro-latest');
   expect(getAIConfig().keys.claude).toBe('C');
 });
@@ -278,8 +280,8 @@ describe('동기화와 저장이 겹칠 때', () => {
       },
     };
     await syncAISettings(racing);
-    expect(file.data.keys).toEqual({ gemini: 'G2', claude: 'C' });
-    expect(getAIConfig().keys).toEqual({ gemini: 'G2', claude: 'C' });
+    expect(file.data.keys).toEqual(allKeys({ gemini: 'G2', claude: 'C' }));
+    expect(getAIConfig().keys).toEqual(allKeys({ gemini: 'G2', claude: 'C' }));
     expect(getAIConfig().pending).toEqual({});
   });
 
@@ -445,7 +447,7 @@ test('두 기기가 동시에 처음 만들면 늦은 쪽은 덮어쓰지 않고
     },
   };
   await syncAISettings(racing);
-  expect(file.data.keys).toEqual({ gemini: 'G', claude: 'C' });
+  expect(file.data.keys).toEqual(allKeys({ gemini: 'G', claude: 'C' }));
 });
 
 test('함께 쓰던 공급자 키를 지워도, 예전부터 다른 공급자를 쓰던 기기는 그대로 쓴다 (다른 기기는 바꾸지 않음)', async () => {
@@ -481,4 +483,74 @@ test('이 기기만 따로 쓰던 공급자를 직접 골라 저장하면 모든
   updateAIConfig({ provider: 'claude' }, { pickProvider: true });   // 공급자 버튼을 직접 누르고 저장
   await syncAISettings(file.as('me'));
   expect(file.data.provider).toBe('claude');
+});
+
+describe('예비 AI·새 공급자 (I-074)', () => {
+  test('한 기기에서 넣은 GPT 키와 예비 AI 선택이 다른 기기로 가고, 끄면 다른 기기도 꺼진다', async () => {
+    const file = cloudFile();
+    onDevice('pc');
+    updateAIConfig({ provider: 'gemini', backup: 'openai', keys: { gemini: 'G', openai: 'O' } });
+    await syncAISettings(file.as('me'));
+    expect(file.data).toMatchObject({ provider: 'gemini', backup: 'openai', keys: { gemini: 'G', openai: 'O' } });
+
+    onDevice('phone');
+    expect(await syncAISettings(file.as('me'))).toBe('pulled');
+    expect(activeAI()).toMatchObject({ provider: 'gemini', backup: { provider: 'openai', apiKey: 'O' } });
+
+    updateAIConfig({ backup: '' });
+    await syncAISettings(file.as('me'));
+    expect(file.data.backup).toBe('');
+    onDevice('pc');
+    await syncAISettings(file.as('me'));
+    expect(activeAI().backup).toBeUndefined();
+    expect(getAIConfig().keys.openai).toBe('O');            // 예비 AI를 꺼도 키는 그대로
+  });
+
+  test('이 버전이 모르는 공급자(새 버전 기기가 넣은 것)의 키·모델은 저장할 때 지우지 않는다', async () => {
+    const file = cloudFile({
+      version: 2, provider: 'gemini', keys: { gemini: 'G', future: 'F-KEY' }, models: { future: 'f-1' }, changedAt: { future: 5 },
+    });
+    updateAIConfig({ keys: { claude: 'C' } });
+    await syncAISettings(file.as('me'));
+    expect(file.writes).toBe(1);
+    expect(file.data.keys).toMatchObject({ gemini: 'G', claude: 'C', future: 'F-KEY' });
+    expect(file.data.models.future).toBe('f-1');
+    expect(file.data.changedAt.future).toBe(5);
+    expect(getAIConfig().keys).not.toHaveProperty('future');  // 이 기기 설정에는 넣지 않는다
+  });
+
+  test('예비 AI 칸이 없는 옛 파일은 예비 AI 없음으로 본다', async () => {
+    const file = cloudFile({ provider: 'gemini', keys: { gemini: 'G' }, models: {} });
+    await syncAISettings(file.as('me'));
+    expect(getAIConfig().backup).toBe('');
+    expect(await syncAISettings(file.as('me'))).toBe('same');
+  });
+});
+
+describe('리뷰 반영 — 예비 AI·모르는 공급자 (I-074)', () => {
+  test('설정 파일이 없으면 이 기기의 예비 AI 선택을 버리지 않고 올린다', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify({
+      provider: 'gemini', backup: 'openai', keys: { gemini: 'G', openai: 'O' }, models: {}, owner: 'me',
+    }));
+    const file = cloudFile();
+    await syncAISettings(file.as('me'));
+    expect(getAIConfig().backup).toBe('openai');
+    expect(file.data.backup).toBe('openai');
+  });
+
+  test('새 버전 기기가 고른(이 버전이 모르는) 공급자·예비 AI는 이 기기가 저장해도 그대로 둔다', async () => {
+    const file = cloudFile({
+      version: 2, provider: 'future', backup: 'future2', keys: { gemini: 'G', future: 'F' }, models: {}, changedAt: {},
+    });
+    updateAIConfig({ keys: { claude: 'C' } });
+    await syncAISettings(file.as('me'));
+    expect(file.writes).toBe(1);
+    expect(file.data).toMatchObject({ provider: 'future', backup: 'future2', keys: { claude: 'C', future: 'F' } });
+    expect(activeAI()).toMatchObject({ provider: 'gemini', apiKey: 'G' });   // 이 기기는 아는 공급자로 쓴다
+
+    updateAIConfig({ provider: 'claude' }, { pickProvider: true });          // 이 기기에서 직접 고르면 그 선택이 올라간다
+    await syncAISettings(file.as('me'));
+    expect(file.data.provider).toBe('claude');
+    expect(file.data.backup).toBe('future2');
+  });
 });

@@ -159,7 +159,7 @@ test('읽은 행이 0건이면 "읽은 카드 내역이 없습니다" — "모�
 
 test('고른 모델이 붐벼 다른 모델이 읽었으면 결과에 알리고, 새 분석 결과에는 남기지 않는다', async () => {
   await start();
-  await openAndAnalyze([row('2026-11-04', '스타벅스', 4500)], { modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest' });
+  await openAndAnalyze([row('2026-11-04', '스타벅스', 4500)], { modelUsed: 'gemini-2.5-flash', requestedModel: 'gemini-flash-latest', reason: 'overloaded', note: 'gemini-flash-latest이(가) 붐벼서 gemini-2.5-flash(으)로' });
   expect(container.querySelector('.rs-model-note').textContent).toContain('gemini-2.5-flash(으)로 읽었습니다');
 
   await click(button('다른 내역 대조'));

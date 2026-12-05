@@ -89,7 +89,15 @@
   <ul>
     <li>
       AI 기능(영수증·카드 이용내역 사진 읽기, 말로 입력, AI 명령, 카드 명세서 대조, 표 가져오기의 맞추기 추천, 거래 요약, 월간 리포트 한마디)은
-      이용자가 설정에 직접 넣은 API 키로 Google(Gemini) 또는 Anthropic(Claude)에 요청합니다. 키를 넣지 않거나 기능을 쓰지 않으면 보내지 않습니다.
+      이용자가 설정에 직접 넣은 API 키로 이용자가 고른 AI 회사 — Google(Gemini), Anthropic(Claude), OpenAI(GPT), xAI(Grok), DeepSeek, OpenRouter 중 하나 — 에 요청합니다.
+      키를 넣지 않거나 기능을 쓰지 않으면 보내지 않습니다.
+    </li>
+    <li>
+      설정에서 <strong>예비 AI</strong>를 정해 두면, 고른 AI가 붐비거나 한도·오류로 안 되거나 사진·PDF를 읽지 못할 때 같은 내용을 예비 AI 회사에도 보냅니다. 정하지 않으면 보내지 않습니다.
+    </li>
+    <li>
+      <strong>OpenRouter</strong>는 여러 회사의 AI를 이어 주는 서비스라, 보낸 내용이 OpenRouter를 거쳐 이용자가 고른 모델의 회사(예: Google·OpenAI·Meta 등)로 전달됩니다. 고른 모델이 PDF를 직접 읽지 못하면 OpenRouter가 PDF를 글로 바꾸는 처리(다른 회사의 문서 인식을 쓰거나 요금이 붙을 수 있음)를 거칩니다.
+      <strong>DeepSeek</strong>은 서버가 중화인민공화국에 있어, 보낸 내용이 중국에서 처리됩니다(DeepSeek 개인정보 처리방침).
     </li>
     <li>기능마다 보내는 내용은 다음과 같습니다.
       <ul>
@@ -103,7 +111,11 @@
     <li>
       AI 회사가 받은 내용을 처리하는 방식은 해당 회사의 약관·정책을 따릅니다
       (<a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Gemini API 약관</a>,
-      <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener noreferrer">Anthropic 개인정보 처리방침</a>).
+      <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener noreferrer">Anthropic 개인정보 처리방침</a>,
+      <a href="https://openai.com/policies/row-privacy-policy/" target="_blank" rel="noopener noreferrer">OpenAI 개인정보 처리방침</a>,
+      <a href="https://x.ai/legal/privacy-policy" target="_blank" rel="noopener noreferrer">xAI 개인정보 처리방침</a>,
+      <a href="https://cdn.deepseek.com/policies/ko-KR/deepseek-privacy-policy.html" target="_blank" rel="noopener noreferrer">DeepSeek 개인정보 처리방침</a>,
+      <a href="https://openrouter.ai/privacy" target="_blank" rel="noopener noreferrer">OpenRouter 개인정보 처리방침</a>).
       AI 이용 요금은 AI 회사가 키의 주인에게 청구합니다.
     </li>
     <li>API 키는 가계부 파일에 넣지 않습니다. 이 기기에 저장하고, 같은 계정의 다른 기기와 맞추기 위해 이용자의 드라이브에 있는 AI 설정 파일에만 저장합니다.</li>
@@ -123,7 +135,7 @@
     <li>AI API 키와 AI 설정, 쓰다 남은 AI 입력 글</li>
     <li>기기별 설정 — 이 기기 사용자, 저장한 필터, 닫은 알림, 기억한 가져오기 양식, 카드 문자의 결제수단 기억, 화면 설정, 공유받은 가계부 목록과 지금 보는 가계부 등</li>
     <li>안드로이드에서 공유로 받은 사진·글(앱이 꺼내 쓸 때까지 잠시)</li>
-    <li>오류 기록(최근 20건) — 오류 메시지·위치·시각만 남기고 이메일·긴 숫자·키처럼 보이는 값은 가립니다. '문제 알리기'에서 이용자가 읽어 보고 직접 보낼 때만 쓰입니다.</li>
+    <li>오류 기록(최근 20건) — 오류 메시지·위치·시각(AI 요청이 실패했으면 어느 AI·모델·응답 코드였는지도)만 남기고 이메일·긴 숫자·키처럼 보이는 값은 가립니다. '문제 알리기'에서 이용자가 읽어 보고 직접 보낼 때만 쓰입니다.</li>
   </ul>
   <p>
     로그아웃하면 로그인 정보, 가계부 사본, 저장하지 못한 변경, 쓰다 남은 AI 입력, 공유로 받은 것을 지우고 AI 키는 지울지 묻습니다.

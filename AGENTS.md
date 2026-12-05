@@ -30,7 +30,7 @@
 | `src/services/ledgerFile.js` | 가계부 파일로 바꾸기 전 살피기(이 앱의 가계부인지·더 새 버전인지, 거래 수·기간 등). 바꾸기는 useLedgerSync의 `replaceWithFile` (I-035) |
 | `src/services/offlineCache.js` + `public/sw.js` | 연결 없이 열기: 저장소와 맞춘 가계부 사본(IndexedDB, 가계부별 — `ledgerKey || accountKey`) / 서비스 워커(앱 화면 보관, 안드로이드 공유 받기 → `shareInbox.js`). 바로가기·공유 대상은 `public/manifest.json` |
 | `src/services/formulaEvaluator.js` + `components/common/AmountInput.js` | 금액 수식 입력 |
-| `src/services/aiClient.js` + receiptAssistant·photoEntry·textEntry·cardStatement | AI 호출(Gemini·Claude, 혼잡 시 재시도·모델 전환), 영수증 추천 공통·사진 입력(여러 장, 카드 이용내역 캡처의 여러 결제 — I-052, 사진 설명 덧붙여 다시 읽기 — I-063, 간편결제 주문 화면은 상품으로 — B-099, 이미 넣은 같은 결제를 금액·날짜만 다르게 적었으면 넣지 않고 그 기록을 사진대로 고치게 권함 '수정 권장' — I-065)·말로 입력(말한 일정에 넣기 — AI에 가까운 일정 목록을 보내고 고른 번호는 그 안에서만, 원화만, 결과 화면에서도 일정을 고른다 `eventPatch` — I-067)·카드 대조. 가게 이름 비교·묶음(나눠·합쳐 적음) 판정은 `paymentMatch.js`를 카드 대조와 사진 목록이 함께 쓴다 |
+| `src/services/aiClient.js` + receiptAssistant·photoEntry·textEntry·cardStatement | AI 호출(Gemini·Claude·GPT·Grok·DeepSeek·OpenRouter — 뒤의 넷은 OpenAI 호환 하나로, 혼잡·Gemini 모델별 한도 시 재시도·모델 전환, 사용자가 정한 예비 AI — I-074, B-103), 영수증 추천 공통·사진 입력(여러 장, 카드 이용내역 캡처의 여러 결제 — I-052, 사진 설명 덧붙여 다시 읽기 — I-063, 간편결제 주문 화면은 상품으로 — B-099, 이미 넣은 같은 결제를 금액·날짜만 다르게 적었으면 넣지 않고 그 기록을 사진대로 고치게 권함 '수정 권장' — I-065)·말로 입력(말한 일정에 넣기 — AI에 가까운 일정 목록을 보내고 고른 번호는 그 안에서만, 원화만, 결과 화면에서도 일정을 고른다 `eventPatch` — I-067)·카드 대조. 가게 이름 비교·묶음(나눠·합쳐 적음) 판정은 `paymentMatch.js`를 카드 대조와 사진 목록이 함께 쓴다 |
 | `src/services/importHelpers.js` + csv·txValidator | 가져오기 공통(날짜·금액 정규화, 중복 표시, 여행 연결), CSV 파서·작성기, 미등록 카테고리 검사 |
 | `src/services/sheetFile.js` + sheetImport·importAI + `components/ImportModal/SheetMapper.js` | 아무 양식의 표 가져오기(I-034): 파일 읽기(CSV 인코딩·구분 문자, xlsx는 내장 압축 풀기, HTML 표 .xls) / 열·분류 맞추기(규칙 짐작·입력 습관·기기에 기억한 양식) → ImportModal의 기존 검사·가져오기 / AI는 맞추기 추천만(앞줄·이름 목록만 보냄) |
 | `src/services/cardSms.js` | 카드 승인 문자 → 거래 추천(AI 없이 규칙으로), 카드→결제수단 기억(기기별) |
@@ -190,7 +190,11 @@
   - Claude 요청에는 `tool_choice: {type:'auto', disable_parallel_tool_use:true}`만 씁니다. 강제 도구 호출(`tool`/`any`)과 temperature·top_p는 보내지 않습니다. Sonnet·Opus 5.5는 400을 냅니다. (B-072)
   - AI 결과는 `usableResult`로 스키마 모양을 검사한 뒤에만 씁니다. (B-077)
   - AI 요청은 `analyzeWithAI`(안의 `request`)로만 보냅니다. 휴대폰에서 화면이 가려진 사이 끊긴 요청은 돌아와서 다시 보내고, 분석하는 동안 화면 꺼짐을 막습니다(`pageVisibility`·`wakeLock`). 직접 `fetch`하면 이 처리가 빠집니다. (I-023)
-  - 혼잡(503·529) 때만 다른 모델로 바꾸고, 더 비싼 모델로는 바꾸지 않습니다. (B-073, B-075, B-076)
+  - 혼잡(503·529)과 Gemini의 모델별 한도(429 — 하루·분당·무료 0, `perModel`) 때만 다른 모델로 바꾸고, 더 비싼 모델로는 바꾸지 않습니다. OpenAI 호환 공급자는 모델을 바꾸지 않습니다. (B-073, B-075, B-076, B-103)
+  - 공급자는 `PROVIDERS` 한 곳에 둡니다. GPT·Grok·DeepSeek·OpenRouter는 OpenAI 호환 Chat Completions 하나(`callCompatible`)로 부르고, 공급자마다 다른 것(주소·JSON 형식 `json`·출력 상한 칸 이름·읽는 파일 `reads`·결제 안내)은 `PROVIDERS`의 값으로만 나눕니다. 새 공급자도 여기에 한 항목을 더합니다(설정 동기화·설정 화면은 목록을 따라갑니다). (I-074)
+  - 회사·모델마다 받는 칸이 다른 옵션(출력 상한 이름·범위, `response_format`, Gemini `thinkingConfig`)은 `sendWithOptions`로 보내, 400·422면 오류 글이 말한 칸(모르면 전부)을 빼고 한 번 더 보내고 그 모델에는 앱을 연 동안 처음부터 뺍니다. 보낸 내용이 모델이 읽을 양을 넘은 400(context length 등)은 내용 오류(`INPUT_TOO_LONG`)로 보고 다시 보내지 않습니다. temperature·reasoning_effort는 OpenAI 호환 공급자에 보내지 않습니다. (I-074)
+  - 고른 AI가 읽지 못하는 파일(`unreadableFiles` — DeepSeek PDF·flash 아닌 모델의 사진, Grok PDF)은 보내지 않습니다. 예비 AI(`ai.backup`)는 사용자가 설정에서 정했을 때만 쓰고, 키 오류·인터넷 문제·보낸 내용 문제·AI가 되묻는 말은 넘기지 않습니다. (I-074)
+  - 다른 모델·예비 AI가 대신 답했다는 안내는 `onProgress`의 info로 받아 `fallbackNote(info, '읽었습니다')`로 보여 줍니다(화면에서 문구를 따로 만들지 않음). 실패는 `analyzeWithAI`가 오류 기록(문제 알리기)에 AI·모델·상태 코드와 함께 남깁니다. (B-103)
 - AI에게 보내는 가계부 정보는 결제수단·카테고리 목록과 입력 습관처럼 필요한 범위로 제한합니다.
 
 ## 8. 버그 기록 — docs/BUGS.md
