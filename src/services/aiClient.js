@@ -27,7 +27,7 @@ const CONFIG_KEY = 'ai_receipt_config';
 export const PROVIDERS = {
   gemini: {
     label: 'Gemini (Google)',
-    keyHelp: 'Google AI Studio → aistudio.google.com/app/apikey 에서 무료 발급',
+    keyHelp: 'Google 계정으로 로그인한 뒤 "API 키 만들기(Create API key)"를 누르고 키를 복사하세요 — 무료',
     keyPlaceholder: 'AIza…',
     // 추천(기본) 모델. 공식 별칭이라 항상 최신 Flash를 가리켜 모델 지원 종료에 영향받지 않는다
     // (가리키는 모델이 바뀌기 2주 전 Google이 이메일로 알림)
@@ -36,7 +36,7 @@ export const PROVIDERS = {
   },
   claude: {
     label: 'Claude (Anthropic)',
-    keyHelp: 'Anthropic Console → console.anthropic.com 의 API Keys 에서 발급 (사용량만큼 과금)',
+    keyHelp: 'Anthropic 계정으로 로그인해 "Create Key"를 누르고 키를 복사하세요 (먼저 충전, 사용량만큼 과금)',
     keyPlaceholder: 'sk-ant-…',
     defaultModel: 'claude-sonnet-5-5', // 추천(기본) 모델
     reads: { image: true, pdf: true },
@@ -44,7 +44,7 @@ export const PROVIDERS = {
   },
   openai: {
     label: 'GPT (OpenAI)',
-    keyHelp: 'OpenAI Platform → platform.openai.com/api-keys 에서 발급 (먼저 충전, 사용량만큼 과금)',
+    keyHelp: 'OpenAI 계정으로 로그인해 "Create new secret key"를 누르고 키를 복사하세요 (먼저 충전, 사용량만큼 과금)',
     keyPlaceholder: 'sk-…',
     defaultModel: 'gpt-6.1-terra', // 사진 읽기에 맞춘 빠르고 싼 모델 (가장 싼 것은 gpt-6-luna)
     reads: { image: true, pdf: true },
@@ -53,7 +53,7 @@ export const PROVIDERS = {
   },
   grok: {
     label: 'Grok (xAI)',
-    keyHelp: 'xAI Console → console.x.ai 의 API Keys 에서 발급 (사용량만큼 과금)',
+    keyHelp: 'xAI 콘솔에 로그인해 API Keys에서 "Create API Key"를 누르고 키를 복사하세요 (사용량만큼 과금)',
     keyPlaceholder: 'xai-…',
     defaultModel: 'grok-4.3',
     reads: { image: true, pdf: false },
@@ -63,7 +63,7 @@ export const PROVIDERS = {
   },
   deepseek: {
     label: 'DeepSeek',
-    keyHelp: 'DeepSeek Platform → platform.deepseek.com/api_keys 에서 발급 (충전한 만큼 사용)',
+    keyHelp: 'DeepSeek에 로그인해 "Create new API key"를 누르고 키를 복사하세요 (충전한 만큼 사용)',
     keyPlaceholder: 'sk-…',
     defaultModel: 'deepseek-flash',
     // 사진은 flash 모델만 읽는다. PDF는 파일을 따로 올려야 해서(서버 없이 쓰기 어렵다) 보내지 않는다
@@ -74,7 +74,7 @@ export const PROVIDERS = {
   },
   openrouter: {
     label: 'OpenRouter (여러 AI)',
-    keyHelp: 'OpenRouter → openrouter.ai/keys 에서 발급 — 키 하나로 여러 회사 AI를 씁니다 (모델마다 값이 다르고 무료 모델도 있음)',
+    keyHelp: 'OpenRouter에 로그인해 "Create API Key"를 누르고 키를 복사하세요 — 키 하나로 여러 회사 AI를 씁니다 (모델마다 값이 다르고 무료 모델도 있음)',
     keyPlaceholder: 'sk-or-…',
     defaultModel: 'google/gemini-3.8-flash',
     reads: { image: true, pdf: true },
@@ -543,6 +543,52 @@ export async function listModels(provider, apiKey, { signal } = {}) {
     + (/preview|exp/i.test(id) ? 2 : 0)
     + (/flash/i.test(id) && !/lite/i.test(id) ? 0 : 1);
   return ids.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a, undefined, { numeric: true }));
+}
+
+/**
+ * OpenRouter 로그인 연결(PKCE)의 마지막 단계 — 돌아올 때 받은 code와 처음에 만든 verifier로 이 앱용 키를 받는다 (I-075).
+ * 서버 없이 브라우저에서 부른다(OpenRouter가 허용). 반환: 키 문자열. 코드가 틀리거나 지났으면 AIError
+ */
+export async function exchangeOpenRouterCode(code, verifier, { signal } = {}) {
+  const body = await request('https://openrouter.ai/api/v1/auth/keys', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    signal,
+    body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
+  }, { provider: 'openrouter' });
+  const key = typeof body?.key === 'string' ? body.key.trim() : '';
+  if (!key) throw new AIError('OpenRouter에서 키를 받지 못했습니다 — 다시 연결해 주세요', 'auth');
+  return key;
+}
+
+/** OpenRouter 키의 정보 — 크레딧을 한 번도 충전하지 않은 무료 등급인지 (무료 모델만 쓸 수 있다). 모르면 null */
+export async function openRouterKeyInfo(apiKey, { signal } = {}) {
+  const body = await request('https://openrouter.ai/api/v1/key', { headers: bearerHeaders(apiKey), signal }, { provider: 'openrouter' });
+  const data = body?.data;
+  return data && typeof data === 'object' ? { freeTier: data.is_free_tier === true } : null;
+}
+
+// 무료 모델을 고를 때 먼저 볼 회사 — 사진 읽기·한국어가 비교적 나은 순서 (이름으로만 정한다)
+const FREE_MODEL_VENDORS = ['google/', 'qwen/', 'meta-llama/', 'mistralai/'];
+
+/**
+ * OpenRouter의 무료(:free) 모델 중 사진을 읽고 JSON 형식을 지키는 것 하나 — 크레딧을 충전하지 않은 계정에 정해 준다. 없으면 ''
+ * (OpenRouter 로그인 연결, I-075)
+ */
+export async function openRouterFreeModel(apiKey, { signal } = {}) {
+  const body = await request('https://openrouter.ai/api/v1/models', { headers: bearerHeaders(apiKey), signal }, { provider: 'openrouter' });
+  const usable = (Array.isArray(body?.data) ? body.data : []).filter((m) => {
+    const params = Array.isArray(m?.supported_parameters) ? m.supported_parameters : [];
+    const input = Array.isArray(m?.architecture?.input_modalities) ? m.architecture.input_modalities : [];
+    return typeof m?.id === 'string' && m.id.endsWith(':free') && input.includes('image')
+      && (params.includes('response_format') || params.includes('structured_outputs'));
+  });
+  const vendorRank = (id) => {
+    const i = FREE_MODEL_VENDORS.findIndex(v => id.startsWith(v));
+    return i < 0 ? FREE_MODEL_VENDORS.length : i;
+  };
+  usable.sort((a, b) => vendorRank(a.id) - vendorRank(b.id) || (Number(b.created) || 0) - (Number(a.created) || 0));
+  return usable[0]?.id || '';
 }
 
 // ── 이미지 + 지시문 → JSON ───────────────────────────────────────

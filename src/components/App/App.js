@@ -17,6 +17,7 @@ import { ModalLoading } from '../common/lazyScreen';
 import { addTransaction, addTransactionRow, updateTransaction, correctTransaction, deleteTransaction, deleteTransactionsForUndo, restoreDeletedTransactions, getSplitGroupTransactions, runAccountAutoRegister, withTransaction, isBlankLedger, addedSnapshot, removeAddedTransactions } from '../../services/dbManager';
 import { getAIConfig, clearAIKeys, activeAI } from '../../services/aiClient';
 import { setAISyncAccount, syncAISettings } from '../../services/aiSettingsSync';
+import { hasOpenRouterReturn, completeOpenRouterConnect } from '../../services/aiConnect';
 import useLedgerSync from '../../hooks/useLedgerSync';
 import { createOneDriveStorage, isPersonalMicrosoftAccount, sharedLedgerKey, SHARED_GONE_MESSAGE } from '../../services/storage/oneDrive';
 import { clearPending, countPendingForAccount, loadPending } from '../../services/changeLog';
@@ -300,6 +301,38 @@ function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [db, runAISync]);
+
+  // OpenRouter 로그인 연결에서 돌아왔으면(index.js가 code를 받아 둠, I-075) 로그인·가계부를 연 뒤 키로 바꿔 저장하고 알린다.
+  // AI 설정이 이 계정에 묶인 뒤(setAISyncAccount)라 다른 계정 것으로 섞이지 않고, 저장한 키는 다른 기기와도 맞춘다.
+  // 한 번에 하나만 하고, 가계부를 다시 불러와도(db가 바뀌어도) 하던 것을 끊지 않는다 — code는 한 번만 쓸 수 있다.
+  // 인터넷이 끊겨 못 물었으면 code를 남겨 두고 연결되면 다시 한다
+  const openRouterBusyRef = React.useRef(false);
+  const authedRef = React.useRef(isAuthenticated);
+  authedRef.current = isAuthenticated;
+  useEffect(() => {
+    if (!db || !isAuthenticated) return undefined;
+    const run = () => {
+      if (openRouterBusyRef.current || !authedRef.current || !hasOpenRouterReturn()) return;
+      openRouterBusyRef.current = true;
+      completeOpenRouterConnect()
+        .then((result) => {
+          if (!authedRef.current) return;   // 그사이 로그아웃 — 알리지 않는다(키는 다음 로그인 때 계정을 맞춰 본다)
+          if (result.ok) {
+            runAISync();
+            showTopToast(result.freeTier
+              ? `✓ OpenRouter에 연결했습니다 — 크레딧을 충전하지 않은 계정이라 ${result.model ? `무료 모델(${result.model})로 정했어요` : '설정 › AI에서 무료(:free) 모델을 골라 주세요'}`
+              : '✓ OpenRouter에 연결했습니다 — 이제 AI 입력을 쓸 수 있어요');
+          } else if (result.message) {
+            showTopToast(result.message);
+          }
+        })
+        .catch(() => { /* 예상 못 한 오류 — code는 남아 다음에 다시 */ })
+        .finally(() => { openRouterBusyRef.current = false; });
+    };
+    run();
+    window.addEventListener('online', run);
+    return () => window.removeEventListener('online', run);
+  }, [db, isAuthenticated, runAISync, showTopToast]);
 
   // ── 다른 계정과 함께 쓰기 (M-2) ─────────────────────────────
   // 가계부 바꾸기 — 저장하지 못한 변경은 그 가계부 열쇠에 남아 돌아오면 이어서 저장한다(useLedgerSync)

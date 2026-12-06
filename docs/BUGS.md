@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-104, I-075
+다음 번호: B-104, I-076
 
 ## 요약표
 
@@ -193,6 +193,7 @@
 | I-072 | ✅ | - | AI 입력 | 말로·사진으로 외화 결제를 넣을 때 여행 일정에 환율이 없거나 그 통화의 일정이 없으면 원화를 직접 넣어야 함 — 오늘 환율로 원화 채우기 |
 | I-073 | ✅ | - | AI 입력 | 여행 일정의 결제는 세부카테고리가 비고, 꼭 맞는 세부카테고리가 없을 때 비슷한 것이나 새로 만들 것을 권하지 않음 |
 | I-074 | ✅ | - | AI | GPT·Grok·DeepSeek·OpenRouter도 쓰고, 고른 AI가 안 될 때 예비 AI로 한 번 더 |
+| I-075 | ✅ | - | AI | AI 키 넣기가 어려움 — 키 페이지를 찾아가 복사해 와 붙여넣고 연결 확인·저장까지 직접 해야 함 |
 
 
 ## 상세
@@ -1735,3 +1736,12 @@
 - 원인: aiClient가 Gemini·Claude 두 API 모양만 알았고, 설정·동기화가 공급자 하나만 고르게 되어 있었다.
 - 해결: GPT(OpenAI)·Grok(xAI)·DeepSeek·OpenRouter(여러 회사 AI)를 OpenAI 호환 Chat Completions 하나로 부르고(사진 data URL·PDF file, JSON은 json_schema strict false — DeepSeek은 json_object+지시문의 스키마, 모델이 거절한 칸은 오류 글이 말한 것만 빼고 한 번 더 하고 그 모델에는 기억해 처음부터 뺌, OpenRouter가 크레딧이 적어 출력 상한만큼 못 낸다는 402면 상한 없이 한 번 더, 보낸 내용이 너무 많은 400은 내용 오류), 공급자마다 읽는 파일(DeepSeek은 flash 모델의 사진만·Grok은 PDF 못 읽음 — 보내지 않고 알림)·결제 오류 안내·모델 목록(대화 모델만, 추천 순)을 나누며, 기본 모델을 회사가 내리면(404) 그 키의 추천 모델로 대신한다(여러 회사 모델이 섞인 OpenRouter는 대신 고르지 않음). xAI가 크레딧 없는 팀을 403으로 알리는 것은 키 오류가 아니라 결제 문제로, OpenRouter 연결 확인은 모델 목록이 키 없이도 받아져 키 확인(/key)부터 한다. 설정에서 예비 AI를 정하면 고른 AI가 붐빔·한도·서버·결제·해석·안전 차단으로 안 되거나 파일을 못 읽을 때 그 AI로 한 번 더 하고(키 오류·인터넷·보낸 내용 문제·되묻기는 넘기지 않음), 예비 AI 선택과 새 공급자 키도 같은 계정 기기끼리 맞추며, 이 버전이 모르는 공급자의 키·고른 공급자·예비 AI 이름은 설정 파일에서 지우지 않는다(설정 파일이 없으면 이 기기의 예비 AI로 시작). 개인정보처리방침·이용약관에 새 회사들(DeepSeek은 중국 서버)과 예비 AI를 적었다. AI 키·AI 고르기는 말로 하면 위험해 AI 명령에는 넣지 않는다(unsupported).
 - 파일: src/services/aiClient.js(PROVIDERS·providerName·activeAI backup·listModels·statusError·sendWithOptions·callCompatible·unreadableFiles·tryBackup), src/services/aiSettingsSync.js(backup·모르는 공급자 보존), src/services/aiCommand.js(unsupported 안내), src/components/AIEntry/AISettingsForm.js·AIEntry.css·TextFollowUp.js·CommandPanel.js(SETTINGS_KINDS unsupported), public/privacy.html·terms.html, AGENTS.md, 테스트(aiProviders(새)·aiSettingsSync·AISettingsForm)
+
+### I-075 AI 키 넣기가 어려움 — 키 페이지를 찾아가 복사해 와 붙여넣고 연결 확인·저장까지 직접 해야 함
+- 상태: ✅ 해결 (2026-12-06)
+- 심각도: -
+- 영역: AI
+- 문제: AI 설정의 키 발급 안내가 주소 글자뿐이라 휴대폰에서 직접 찾아가야 했고, 키를 다른 회사 칸에 붙여넣거나 연결 확인·저장을 빠뜨리면 쓸 수 없었다(사용자 요청 — 더 쉽게).
+- 원인: 키 만들기 페이지로 가는 단추·붙여넣기 단추·키 모양으로 회사를 알아보는 기능이 없었고, 로그인만으로 키를 받는 방법(OpenRouter PKCE)도 쓰지 않았다.
+- 해결: 회사마다 '키 만들기 페이지 열기' 단추와 세 단계 안내(무엇을 누를지)를 두고, '붙여넣기' 단추(또는 칸에 붙여넣기 — 키보드 클립보드 칩처럼 paste 이벤트 없이 들어온 키도)로 받은 글에서 키만 꺼내(앞머리가 붙어도 글 속 키 모양을 찾음) 모양으로 회사를 골라 주고(다른 회사 칸이면 그 회사로) 연결을 확인해 되면 바로 저장한다(처음 쓰는 짧은 설정은 그대로 이어 감, 틀린 키는 저장하지 않고 이유를 보임). 처음이면 Gemini(무료)를 권한다. OpenRouter는 '로그인해 연결' 단추 하나로 키 복사 없이 연결한다(PKCE — 확인용 값은 이 기기에 2시간, 돌아온 code는 index.js가 MSAL보다 먼저 받아 주소에서 지우되 이 기기에서 시작한 연결일 때만 받아 두고('?code='로 덧붙여 와도 받음), 로그인 뒤 App이 한 번에 하나만 키로 바꿔 저장·다른 기기와 맞춘다. 가계부를 다시 불러와도 끊지 않고 인터넷이 끊겼으면 code를 남겨 연결되면 다시 하며, 크레딧을 충전하지 않은 계정이면 사진을 읽는 무료 모델로 정해 준다. 떠날 때 '사이트를 나갈까요?'를 묻지 않고, 입력 중인 짧은 설정에서는 다녀오지 않는다). 다른 회사는 다른 앱에 로그인으로 키를 주지 않아 붙여넣기로만 한다. 개인정보처리방침에 붙여넣기(클립보드 읽기)와 OpenRouter 로그인 연결을 적었다.
+- 파일: src/services/aiConnect.js(새), src/services/aiClient.js(exchangeOpenRouterCode·openRouterKeyInfo·keyHelp), src/index.js, src/components/App/App.js, src/components/AIEntry/AISettingsForm.js·AIEntry.css, public/privacy.html, AGENTS.md, 테스트(aiConnect(새)·AISettingsForm)

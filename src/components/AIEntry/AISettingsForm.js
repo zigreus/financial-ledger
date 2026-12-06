@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { PROVIDERS, providerName, getAIConfig, updateAIConfig, activeAI, listModels } from '../../services/aiClient';
 import { syncAISettings, onAISettingsPulled } from '../../services/aiSettingsSync';
+import { KEY_PAGES, cleanKey, detectProvider, startOpenRouterConnect } from '../../services/aiConnect';
+import { allowNextUnload } from '../../hooks/useLedgerSync';
 import { currentDriveName } from '../../services/storage/driveName';
 import './AIEntry.css';
 
@@ -23,14 +25,27 @@ const companyOf = p => (PROVIDERS[p].label.match(/\((.+)\)/) || [])[1] || '';
  *
  * 사용자가 손댄 칸만 기억한다(edited). 다른 기기 설정을 받아 오면 손대지 않은 칸만 새 값으로 바꾸고,
  * 저장할 때도 손댄 칸만 저장한다 — 화면에 남아 있던 옛 값으로 다른 기기의 변경(키 삭제 등)을 되돌리지 않게.
+ *
+ * 쉽게 연결하기 (I-075): '키 만들기 페이지 열기' → 키 복사 → '붙여넣기'(또는 칸에 붙여넣기)면, 붙여넣은 키 모양으로
+ * 어느 회사 키인지 골라 주고 연결을 확인해 되면 바로 저장한다. OpenRouter는 로그인만으로 연결한다(aiConnect).
  */
 export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
-  const [config, setConfig] = useState(getAIConfig);
+  const [config, setConfigState] = useState(getAIConfig);
+  // 화면 값의 최신본 — 붙여넣은 키를 확인한 뒤 바로 저장할 때, 아직 다시 그리기 전의 값을 읽지 않게
+  const configRef = useRef(config);
+  const setConfig = useCallback((next) => {
+    const value = typeof next === 'function' ? next(configRef.current) : next;
+    configRef.current = value;
+    setConfigState(value);
+  }, []);
   const [models, setModels] = useState([]);
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState(null); // { ok, text }
+  const [leaving, setLeaving] = useState(false); // OpenRouter 로그인으로 가는 중 — 두 번 누르지 않게
   // 진행 중인 '연결 확인' — 공급자나 키를 바꾸면 취소해, 이전 공급자의 모델 목록이 새 공급자에 섞이지 않게 한다
   const checkRef = useRef(null);
+  const checkProviderRef = useRef('');   // 진행 중인 '연결 확인'이 어느 공급자 것인지
+  const inputRef = useRef(null);
   const editedRef = useRef(noEdits());
   const mountedRef = useRef(false);
   const shareSeqRef = useRef(0);       // 마지막으로 시작한 공유 — 앞선 공유의 결과가 상태를 덮지 않게
@@ -56,7 +71,7 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
         models: pick('models', e.models),
       };
     });
-  }, []);
+  }, [setConfig]);
 
   // 열 때 OneDrive의 최신 설정을 확인하고, 열려 있는 동안 다른 동기화(앱 시작·앱으로 돌아옴)가 받아 온 값도 보인다.
   // 앱을 열자마자 AI 입력을 눌러 시작 동기화보다 먼저 이 화면이 열려도 다른 기기에서 넣은 키를 다시 입력하지 않게.
@@ -94,7 +109,8 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
   // 공급자가 바뀌면(직접 고르거나 받아 온 값으로) 이전 공급자의 모델 목록을 비운다
   // (받아 온 값으로 바뀐 경우에도 진행 중인 '연결 확인'을 취소해, 이전 공급자의 모델 목록이 섞이지 않게 한다)
   useEffect(() => {
-    if (checkRef.current) {
+    // 붙여넣은 키로 공급자를 바꾸며 시작한 그 공급자의 '연결 확인'은 그대로 둔다
+    if (checkRef.current && checkProviderRef.current !== provider) {
       checkRef.current.abort();
       checkRef.current = null;
       setChecking(false);
@@ -107,6 +123,7 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
 
   const update = (patch) => {
     const e = editedRef.current;
+    // (setConfig가 configRef를 바로 바꾼다 — 이어서 부르는 저장이 이 값을 읽는다)
     // 키·모델을 고치는 중이면 그 공급자를 고른 것으로 본다 — 받아 온 값이 다른 공급자로 화면을 돌리지 않게
     if (patch.provider || patch.keys || patch.models) e.provider = true;
     if (patch.provider) e.picked = true;
@@ -130,24 +147,34 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
     setStatus(null);
   };
 
-  const checkConnection = async () => {
+  /**
+   * 키로 모델 목록을 받아 연결을 확인한다. checkedProvider·key: 붙여넣자마자 확인할 때는 아직 화면에 그려지지 않은 값을 넘긴다.
+   * autoSave: 붙여넣은 키 — 연결되면 바로 저장한다(되지 않으면 저장하지 않고 이유를 보인다). lead: 상태 문구 앞에 붙일 말
+   */
+  const checkConnection = async (checkedProvider = provider, key = apiKey, { autoSave = false, lead = '' } = {}) => {
     cancelCheck();
     const controller = new AbortController();
     checkRef.current = controller;
-    const checkedProvider = provider;
+    checkProviderRef.current = checkedProvider;
     setChecking(true);
-    setStatus(null);
+    setStatus(lead ? { ok: true, text: `${lead} — 연결을 확인하는 중…` } : null);
     try {
-      const list = await listModels(checkedProvider, apiKey.trim(), { signal: controller.signal });
+      const list = await listModels(checkedProvider, key.trim(), { signal: controller.signal });
       if (controller.signal.aborted) return;
       setModels(list);
-      if (list.length && !list.includes(config.models[checkedProvider])) {
+      if (list.length && !list.includes(configRef.current.models[checkedProvider] || PROVIDERS[checkedProvider].defaultModel)) {
         update({ models: { [checkedProvider]: list[0] } });
+      }
+      if (autoSave) {
+        checkRef.current = null;
+        setChecking(false);
+        save(`${lead ? `${lead} · ` : ''}연결됨`);
+        return;
       }
       setStatus({ ok: true, text: `연결됨 · 사용 가능한 모델 ${list.length}개` });
     } catch (e) {
       if (controller.signal.aborted || e.name === 'AbortError') return;
-      setStatus({ ok: false, text: e.message });
+      setStatus({ ok: false, text: `${lead ? `${lead} — ` : ''}${e.message}` });
     } finally {
       if (checkRef.current === controller) {
         checkRef.current = null;
@@ -172,28 +199,96 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
       .catch(() => { if (mountedRef.current && seq === shareSeqRef.current) setStatus({ ok: false, text: failText }); });
   };
 
-  const save = () => {
+  /** lead: 상태 문구 앞에 붙일 말 (붙여넣은 키를 확인하고 바로 저장할 때 '연결됨') */
+  const save = (lead = '') => {
     cancelCheck();
     // 손댄 칸만 저장한다 — 고른 공급자, 그리고 키·모델을 고친 공급자마다 (다른 공급자 칸에 넣던 키도 버리지 않는다)
+    const cfg = configRef.current;
     const e = editedRef.current;
     const patch = { keys: {}, models: {} };
-    if (e.provider) patch.provider = provider;
-    if (e.backup) patch.backup = config.backup || '';
+    if (e.provider) patch.provider = cfg.provider;
+    if (e.backup) patch.backup = cfg.backup || '';
     // 빈 칸은 저장하지 않는다 — 키 삭제는 확인을 받는 '키 삭제'로만 (보이는 칸은 비어 있으면 저장 버튼이 꺼진다)
-    Object.keys(e.keys).forEach(p => { if ((config.keys[p] || '').trim()) patch.keys[p] = config.keys[p]; });
-    Object.keys(e.models).forEach(p => { patch.models[p] = config.models[p] || ''; });
+    Object.keys(e.keys).forEach(p => { if ((cfg.keys[p] || '').trim()) patch.keys[p] = cfg.keys[p]; });
+    Object.keys(e.models).forEach(p => { patch.models[p] = cfg.models[p] || ''; });
     const stored = updateAIConfig(patch, { pickProvider: e.picked });
     editedRef.current = noEdits();
     refresh();
-    setStatus({ ok: true, text: '저장했습니다' });
+    const head = typeof lead === 'string' && lead ? `${lead} · 저장했습니다` : '저장했습니다';
+    setStatus({ ok: true, text: head });
     if (Object.keys(stored.pending).length) {
       // 고른 공급자도 함께 맞추는 설정이라, 공급자를 바꿨으면 모든 기기가 그 공급자를 쓴다고 알린다
       const shared = stored.pending.provider
         ? `같은 계정으로 로그인한 모든 기기가 이제 ${providerName(stored.provider)}을(를) 씁니다`
         : '같은 계정으로 로그인한 휴대폰·PC에서도 쓸 수 있습니다';
-      share(`저장했습니다 — ${shared} (이미 열려 있는 앱은 ${LATER} 반영)`, saveFail());
+      share(`${head} — ${shared} (이미 열려 있는 앱은 ${LATER} 반영)`, saveFail());
     }
     if (onSaved) onSaved(stored);
+  };
+
+  /**
+   * 붙여넣은 글을 키로 받는다 — 키만 꺼내고, 모양으로 다른 회사 키면 그 회사로 바꾸고, 연결을 확인해 되면 바로 저장한다.
+   * 모양을 알 수 없는 짧은 글이면 칸에 넣기만 한다(직접 확인·저장)
+   */
+  const acceptKey = (raw) => {
+    const key = cleanKey(raw);
+    if (!key) return;
+    const cur = configRef.current;
+    const detected = detectProvider(key);
+    const p = detected || cur.provider;
+    const switching = !!detected && detected !== cur.provider;
+    cancelCheck();
+    update(switching
+      ? { provider: p, keys: { [p]: key }, ...(cur.backup === p ? { backup: '' } : {}) }
+      : { keys: { [p]: key } });
+    if (!detected && key.length < 20) {
+      setStatus({ ok: false, text: '키가 짧습니다 — 키 전체를 복사했는지 확인해 주세요' });
+      return;
+    }
+    const lead = switching ? `${providerName(p)} 키로 보여 ${providerName(p)}(으)로 바꿨습니다` : '';
+    checkConnection(p, key, { autoSave: true, lead });
+  };
+
+  const canPaste = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText;
+  const pasteFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!mountedRef.current) return;   // 붙여넣기 허락을 묻는 사이 창을 닫았다
+      if (!cleanKey(text)) {
+        setStatus({ ok: false, text: '복사해 둔 글이 없습니다 — 키 만들기 페이지에서 키를 복사한 뒤 다시 눌러 주세요' });
+        return;
+      }
+      acceptKey(text);
+    } catch (e) {
+      if (!mountedRef.current) return;
+      // 붙여넣기 권한을 거절했거나 막힌 브라우저 — 칸에 직접 붙여넣게 한다(붙여넣으면 똑같이 확인·저장)
+      inputRef.current?.focus();
+      setStatus({ ok: false, text: '이 브라우저가 붙여넣기 버튼을 막았습니다 — 키 칸을 길게 눌러 붙여넣어 주세요' });
+    }
+  };
+
+  const connectOpenRouter = () => {
+    if (leaving) return;
+    setLeaving(true);
+    setStatus({ ok: true, text: 'OpenRouter로 가는 중… 로그인하고 허용을 누르면 이 앱으로 돌아와 연결됩니다' });
+    // 저장하지 못한 가계부 변경은 이 기기에 남아 돌아오면 저장된다 — 떠날 때 '이 사이트를 나갈까요?'를 묻지 않게
+    allowNextUnload();
+    startOpenRouterConnect().catch((e) => {
+      if (!mountedRef.current) return;
+      setLeaving(false);
+      setStatus({ ok: false, text: e.message });
+    });
+  };
+
+  /** 칸에 바뀐 글 — 키보드의 클립보드 칩처럼 paste 이벤트 없이 붙여넣은 키도 붙여넣기처럼 받는다 */
+  const onKeyChange = (e) => {
+    const value = e.target.value;
+    const inserted = value.length - apiKey.length;
+    const pasted = e.nativeEvent?.inputType === 'insertFromPaste' || inserted >= 20;
+    if (pasted && detectProvider(value)) { acceptKey(value); return; }
+    cancelCheck();
+    update({ keys: { [provider]: value } });
+    setStatus(null);
   };
 
   const removeKey = () => {
@@ -214,12 +309,18 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
   const modelOptions = models.length ? models : [model];
   const stored = getAIConfig();
   const storedKey = stored.keys[provider]; // 삭제는 저장된 키가 있을 때만
+  const firstTime = !hasAnyKey(stored) && !hasAnyKey(config);
   // 예비 AI 후보 — 고른 AI 말고 키를 저장해 둔 공급자 (키가 없는 공급자는 먼저 그 AI를 골라 키를 저장해야 고를 수 있다)
   const backupChoices = Object.keys(PROVIDERS).filter(p => p !== provider);
   const backupValue = config.backup && config.backup !== provider ? config.backup : '';
 
   return (
     <div className={`ai-settings${compact ? ' ai-settings--compact' : ''}`}>
+      {firstTime && (
+        <div className="ai-first-hint">
+          처음이면 <b>Gemini</b>를 추천합니다 — Google 계정만 있으면 무료로 쓸 수 있어요. 아래 순서대로 하면 1분이면 됩니다.
+        </div>
+      )}
       <div className="ai-field">
         <label>사용할 AI</label>
         <div className="ai-provider-row">
@@ -240,15 +341,50 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
 
       <div className="ai-field">
         <label>API 키</label>
-        <input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={apiKey}
-          onChange={e => { cancelCheck(); update({ keys: { [provider]: e.target.value } }); setStatus(null); }}
-          placeholder={info.keyPlaceholder}
-        />
-        <span className="ai-help">{info.keyHelp}</span>
+        {provider === 'openrouter' && !compact && (
+          <>
+            <button type="button" className="ai-btn-primary ai-connect-btn" disabled={leaving} onClick={connectOpenRouter}>
+              OpenRouter로 로그인해 연결 (키 복사 없이)
+            </button>
+            <span className="ai-help">OpenRouter 사이트에 다녀옵니다. 또는 아래처럼 키를 만들어 붙여넣어도 됩니다</span>
+          </>
+        )}
+        {provider === 'openrouter' && compact && (
+          <span className="ai-help">키 복사 없이 로그인으로 연결하려면 설정 › AI에서 하세요 (지금 하던 입력은 그대로 두려고 여기서는 다녀오지 않습니다)</span>
+        )}
+        <ol className="ai-key-steps">
+          <li>
+            <a className="ai-key-link" href={KEY_PAGES[provider]} target="_blank" rel="noopener noreferrer">
+              {providerName(provider)} 키 만들기 페이지 열기 ↗
+            </a>
+          </li>
+          <li>{info.keyHelp}</li>
+          <li>
+            {canPaste
+              ? <>이 앱으로 돌아와 <b>붙여넣기</b>를 누르면 연결을 확인하고 저장까지 합니다</>
+              : '이 앱으로 돌아와 아래 칸에 붙여넣으면 연결을 확인하고 저장까지 합니다'}
+          </li>
+        </ol>
+        <div className="ai-key-row">
+          <input
+            ref={inputRef}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={apiKey}
+            onChange={onKeyChange}
+            onPaste={(e) => {
+              const text = e.clipboardData?.getData('text') || '';
+              if (!cleanKey(text)) return;
+              e.preventDefault();
+              acceptKey(text);
+            }}
+            placeholder={info.keyPlaceholder}
+          />
+          {canPaste && (
+            <button type="button" className="ai-btn-secondary" disabled={checking} onClick={pasteFromClipboard}>붙여넣기</button>
+          )}
+        </div>
         {info.note && <span className="ai-help ai-help-note">{info.note}</span>}
       </div>
 
@@ -260,7 +396,7 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
               <option key={m} value={m}>{m}{m === info.defaultModel ? ' (추천)' : ''}</option>
             ))}
           </select>
-          <button type="button" className="ai-btn-secondary" disabled={!apiKey.trim() || checking} onClick={checkConnection}>
+          <button type="button" className="ai-btn-secondary" disabled={!apiKey.trim() || checking} onClick={() => checkConnection()}>
             {checking ? '확인 중…' : '연결 확인'}
           </button>
         </div>
@@ -300,7 +436,7 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
           <button type="button" className="ai-btn-danger" onClick={removeKey}>키 삭제 (모든 기기)</button>
         )}
         {onCancel && <button type="button" className="ai-btn-secondary" onClick={onCancel}>취소</button>}
-        <button type="button" className="ai-btn-primary" disabled={!apiKey.trim()} onClick={save}>
+        <button type="button" className="ai-btn-primary" disabled={!apiKey.trim()} onClick={() => save()}>
           {compact ? '저장하고 계속' : '저장'}
         </button>
       </div>

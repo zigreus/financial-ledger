@@ -214,3 +214,106 @@ describe('공급자 여섯·예비 AI (I-074)', () => {
     expect(backupSelect(c)).toBeNull();
   });
 });
+
+describe('쉽게 연결하기 (I-075)', () => {
+  const GEMINI_KEY = 'AIzaSyD0123456789abcdefghijklmnopqrstu';
+  const geminiModels = () => Promise.resolve({
+    ok: true, status: 200, statusText: '', headers: { get: () => null },
+    json: async () => ({ models: [{ name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] }] }),
+  });
+  function paste(el, text) {
+    const ev = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'clipboardData', { value: { getData: () => text } });
+    el.dispatchEvent(ev);
+  }
+  afterEach(() => { delete navigator.clipboard; });
+
+  test('처음이면 Gemini를 권하고, 고른 회사의 키 만들기 페이지를 연다', async () => {
+    const c = await render();
+    await flush();
+    expect(c.textContent).toContain('처음이면 Gemini를 추천합니다');
+    expect(c.querySelector('.ai-key-link').getAttribute('href')).toBe('https://aistudio.google.com/app/apikey');
+    await act(async () => { button(c, 'GPT').click(); });
+    expect(c.querySelector('.ai-key-link').getAttribute('href')).toBe('https://platform.openai.com/api-keys');
+    expect(c.querySelector('.ai-key-link').getAttribute('target')).toBe('_blank');
+  });
+
+  test('다른 회사 칸에 Gemini 키를 붙여넣어도 Gemini로 바꾸고, 연결을 확인해 바로 저장한다', async () => {
+    global.fetch = vi.fn(geminiModels);
+    const c = await render();
+    await flush();
+    await act(async () => { button(c, 'Claude').click(); });
+    await act(async () => { paste(keyInput(c), `  ${GEMINI_KEY}\n`); });
+    await flush();
+    await flush();
+    expect(fetch.mock.calls[0][0]).toContain('generativelanguage.googleapis.com');
+    expect(getAIConfig()).toMatchObject({ provider: 'gemini', keys: { gemini: GEMINI_KEY } });
+    expect(cloud).toMatchObject({ provider: 'gemini', keys: { gemini: GEMINI_KEY } });
+    expect(c.textContent).toContain('Gemini 키로 보여 Gemini(으)로 바꿨습니다 · 연결됨 · 저장했습니다');
+  });
+
+  test('붙여넣기 버튼은 복사해 둔 키를 읽어 같은 일을 한다 — 처음 쓰는 짧은 설정은 저장하면 바로 이어 간다', async () => {
+    global.fetch = vi.fn(geminiModels);
+    navigator.clipboard = { readText: vi.fn(async () => GEMINI_KEY) };
+    const onSaved = vi.fn();
+    const c = await render({ compact: true, onSaved });
+    await flush();
+    await act(async () => { button(c, '붙여넣기').click(); });
+    await flush();
+    await flush();
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(getAIConfig().keys.gemini).toBe(GEMINI_KEY);
+  });
+
+  test('키가 틀리면 저장하지 않고 이유를 보인다', async () => {
+    global.fetch = vi.fn(() => Promise.resolve({
+      ok: false, status: 400, statusText: '', headers: { get: () => null },
+      json: async () => ({ error: { message: 'API key not valid. Please pass a valid API key.' } }),
+    }));
+    const c = await render();
+    await flush();
+    await act(async () => { paste(keyInput(c), GEMINI_KEY); });
+    await flush();
+    expect(getAIConfig().keys.gemini).toBe('');
+    expect(c.textContent).toContain('API 키를 확인하세요');
+  });
+
+  test('붙여넣기를 막은 브라우저면 칸에 직접 붙여넣으라고 알린다', async () => {
+    navigator.clipboard = { readText: vi.fn(async () => { throw new Error('denied'); }) };
+    const c = await render();
+    await flush();
+    await act(async () => { button(c, '붙여넣기').click(); });
+    expect(c.textContent).toContain('키 칸을 길게 눌러 붙여넣어 주세요');
+  });
+
+  test('OpenRouter를 고르면 로그인만으로 연결하는 버튼이 보인다', async () => {
+    const c = await render();
+    await flush();
+    expect(button(c, 'OpenRouter로 로그인해 연결')).toBeUndefined();
+    await act(async () => { button(c, 'OpenRouter').click(); });
+    expect(button(c, 'OpenRouter로 로그인해 연결')).toBeTruthy();
+  });
+});
+
+describe('쉽게 연결하기 — 리뷰 반영', () => {
+  test('키보드 클립보드 칩처럼 paste 이벤트 없이 들어온 키도 붙여넣기처럼 회사를 고르고 확인한다', async () => {
+    global.fetch = vi.fn(() => Promise.resolve({
+      ok: true, status: 200, statusText: '', headers: { get: () => null },
+      json: async () => ({ data: [{ id: 'claude-sonnet-5-5' }] }),
+    }));
+    const c = await render();
+    await flush();
+    await act(async () => { type(keyInput(c), 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123'); });
+    await flush();
+    await flush();
+    expect(getAIConfig()).toMatchObject({ provider: 'claude', keys: { claude: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' } });
+  });
+
+  test('처음 쓰는 짧은 설정(입력 중)에서는 OpenRouter로 다녀오지 않는다 — 하던 입력을 잃지 않게', async () => {
+    const c = await render({ compact: true, onSaved: () => {} });
+    await flush();
+    await act(async () => { button(c, 'OpenRouter').click(); });
+    expect(button(c, 'OpenRouter로 로그인해 연결')).toBeUndefined();
+    expect(c.textContent).toContain('설정 › AI에서 하세요');
+  });
+});

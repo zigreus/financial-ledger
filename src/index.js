@@ -9,6 +9,7 @@ import { installErrorLog } from './services/errorLog';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import { applyDisplayPrefs } from './services/displayPrefs';
 import { capturePendingJoin } from './services/ledgers';
+import { captureOpenRouterReturn } from './services/aiConnect';
 import {
   completeGoogleRedirect, rememberGoogleResult, shouldReconnectAtStart, startGoogleLogin,
 } from './auth/googleAuth';
@@ -18,6 +19,10 @@ applyDisplayPrefs();
 
 // 다른 계정이 보낸 참여 링크(?join=…, M-2) — 로그인하러 다녀와도 남게 이 기기에 받아 두고 주소에서 지운다. 로그인 뒤 App이 묻는다
 capturePendingJoin();
+
+// OpenRouter 로그인 연결에서 돌아온 주소(?ai_connect=openrouter&code=…, I-075) — code를 받아 두고 주소에서 지운다.
+// MSAL보다 먼저 해야 MSAL이 남의 code를 자기 로그인 응답으로 읽으려 하지 않는다. 로그인 뒤 App이 키로 바꾼다
+captureOpenRouterReturn();
 
 // 처리하지 못한 오류를 이 기기에만 남긴다 — 설정 › 앱의 '문제 알리기'에서 사용자가 보고 직접 보낸다(I-038)
 installErrorLog();
