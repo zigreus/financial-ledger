@@ -65,6 +65,7 @@
 .tc-chip-neg { background: rgba(239, 68, 68, .35); }
 .tc-chip-amount { font-size: calc(18px * var(--fs)); font-weight: 700; }
 .tc-chip-cur { font-size: calc(11px * var(--fs)); opacity: .9; }
+.tc-chip-name { font-size: calc(11px * var(--fs)); font-weight: 600; opacity: .9; margin-right: 2px; }
 .tc-summary-krw { font-size: calc(12px * var(--fs)); opacity: .9; margin-top: 6px; }
 
 /* ── 탭 ── */
@@ -138,6 +139,32 @@
   margin-top: 8px; font-size: calc(11px * var(--fs));
   color: var(--danger);
 }
+.tc-wallet-tip { margin-top: 8px; }
+.tc-note-warn { color: var(--danger); }
+
+/* 넣은 기록 없이 쓴 돈 — 남은 잔액에서 빼지 않은 것 (B-104) */
+.tc-untracked {
+  border: 1px solid var(--c-amber-300);
+  background: var(--c-amber-50);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.tc-untracked-head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  font-size: calc(13px * var(--fs)); color: var(--c-amber-800);
+}
+.tc-untracked-head span { font-size: calc(11px * var(--fs)); }
+.tc-untracked-why {
+  margin-top: 6px; font-size: calc(12px * var(--fs)); color: var(--text); line-height: 1.55;
+}
+.tc-untracked-rows { margin-top: 8px; display: flex; flex-direction: column; gap: 3px; }
+.tc-untracked-rows > div {
+  display: flex; justify-content: space-between; gap: 8px;
+  font-size: calc(12px * var(--fs)); color: var(--text-muted);
+}
+.tc-untracked-rows span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-untracked-rows b { color: var(--text); font-weight: 600; flex-shrink: 0; }
 
 /* ── 폼 ── */
 .tc-form { display: flex; flex-direction: column; gap: 12px; }
@@ -265,6 +292,11 @@
   border-radius: 5px;
 }
 .tc-flow-date { font-size: calc(11px * var(--fs)); color: var(--text-muted); }
+.tc-flow-wallet {
+  font-size: calc(11px * var(--fs)); font-weight: 600;
+  color: var(--c-amber-800); background: var(--c-amber-100);
+  padding: 2px 6px; border-radius: 5px;
+}
 .tc-flow-note {
   font-size: calc(12px * var(--fs));
   color: var(--text-muted);

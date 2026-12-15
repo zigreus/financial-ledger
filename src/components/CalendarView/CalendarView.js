@@ -973,8 +973,8 @@ export default function CalendarView({ db, dataVersion = 0, goTodayKey, onChange
                           {ev.repeat_rule && <div className="cv-bs-event-repeat">🔁 {repeatText(ev)}</div>}
                           {wallets.length > 0 && (
                             <div className="cv-bs-event-cash">
-                              💰 남은 현금 {wallets.map(w =>
-                                `${w.currency === 'KRW' ? formatAmount(Math.round(w.balance)) : Math.round(w.balance * 100) / 100} ${w.currency}`
+                              💰 {wallets.some(w => w.wallet) ? '남은 현금·카드' : '남은 현금'} {wallets.map(w =>
+                                `${w.wallet ? `${w.wallet} ` : ''}${w.currency === 'KRW' ? formatAmount(Math.round(w.balance)) : Math.round(w.balance * 100) / 100} ${w.currency}`
                               ).join(' · ')}
                             </div>
                           )}

@@ -24,7 +24,7 @@ export function listItemInUse(db, kind, name, parent = '') {
     return countCategoryBudgets(db, name) > 0 ? '카테고리 예산이 정해져 있어요' : '';
   }
   if (kind === 'sub_category') return used(getSubCategoryUsage(db, parent, name)) ? '거래·정기지출·즐겨찾기·할인 규칙에서 쓰고 있어요' : '';
-  if (kind === 'payment_method') return used(getPaymentMethodUsage(db, name)) ? '거래·정기지출·즐겨찾기·할인 규칙·계좌 자동 출금에서 쓰고 있어요' : '';
+  if (kind === 'payment_method') return used(getPaymentMethodUsage(db, name)) ? '거래·정기지출·즐겨찾기·할인 규칙·계좌 자동 출금·여행 충전 카드 기록에서 쓰고 있어요' : '';
   if (kind === 'member') return getMemberUsage(db, name) > 0 ? '거래의 \'누가\'에 쓰고 있어요' : '';
   if (kind === 'event_type') {
     const t = rows(db, 'SELECT value, is_system FROM calendar_event_types WHERE label = ?', [name])[0];

@@ -12,32 +12,36 @@ export default function TripAmountSection({ form, trip, amountParsed, onForeignC
 
   return (
     <>
-      {/* 남은 현금 (여행 지갑) */}
-      {wallets.length > 0 && (
-        <div className={`wallet-badge${form.payment_method === '현금' ? ' active' : ''}`}>
-          <span className="wallet-badge-icon">💰</span>
-          <div className="wallet-badge-body">
-            <div className="wallet-badge-title">남은 현금</div>
-            <div className="wallet-badge-list">
-              {wallets.map(w => {
-                const used = w.currency === 'KRW'
-                  ? (form.payment_method === '현금' && activeCurrencies.length === 0 ? (amountParsed || 0) : 0)
-                  : (form.payment_method === '현금'
-                      ? (parseForeignAmount(form.foreign_amounts[w.currency]) || 0) : 0);
-                const after = w.balance - used;
-                return (
-                  <span key={w.currency} className="wallet-badge-item">
-                    {fmtWallet(w.balance, w.currency)} {w.currency}
-                    {used > 0 && (
-                      <b className={after < 0 ? 'neg' : ''}> → {fmtWallet(after, w.currency)}</b>
-                    )}
-                  </span>
-                );
-              })}
+      {/* 남은 현금·충전 카드 잔액 (여행 지갑) — 고른 결제수단의 지갑만 이번 거래를 뺀 값을 보인다 (I-076) */}
+      {wallets.length > 0 && (() => {
+        const hasCard = wallets.some(w => w.wallet);
+        return (
+          <div className={`wallet-badge${wallets.some(w => w.method === form.payment_method) ? ' active' : ''}`}>
+            <span className="wallet-badge-icon">💰</span>
+            <div className="wallet-badge-body">
+              <div className="wallet-badge-title">{hasCard ? '남은 현금·카드 잔액' : '남은 현금'}</div>
+              <div className="wallet-badge-list">
+                {wallets.map(w => {
+                  const paysFromThis = form.payment_method === w.method;
+                  const used = !paysFromThis ? 0
+                    : w.currency === 'KRW'
+                      ? (activeCurrencies.length === 0 ? (amountParsed || 0) : 0)
+                      : (parseForeignAmount(form.foreign_amounts[w.currency]) || 0);
+                  const after = w.balance - used;
+                  return (
+                    <span key={w.key} className="wallet-badge-item">
+                      {hasCard ? `${w.method} ` : ''}{fmtWallet(w.balance, w.currency)} {w.currency}
+                      {used > 0 && (
+                        <b className={after < 0 ? 'neg' : ''}> → {fmtWallet(after, w.currency)}</b>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 현지 금액 (여행 유형 일정 선택 시) */}
       {form.event_id && (() => {

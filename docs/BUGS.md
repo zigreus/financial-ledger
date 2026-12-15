@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-104, I-076
+다음 번호: B-105, I-077
 
 ## 요약표
 
@@ -119,6 +119,7 @@
 | B-101 | ✅ | 중간 | AI 입력 | 말로 입력에 '아버지 23일 5000, 25일 7000, 8000 2건'이라고 쓰면 25일 두 건에는 아버지(분류)가 빠짐 |
 | B-102 | ✅ | 중간 | AI 입력 | 말로 입력에 '다음주 화요일 24만원 커튼 현금결제 예정'처럼 앞날을 말하면 그 날짜를 버리고 오늘로 넣음 |
 | B-103 | ✅ | 높음 | AI | Gemini로 AI 입력이 자주 실패함 — 모델 한도에 걸리면 바로 끝나고, 생각 폭주·빈 답에도 다시 하지 않으며, 실패 원인이 기록에 남지 않음 |
+| B-104 | ✅ | 중간 | 여행 현금 | 엔화를 환전·출금한 기록이 없는데 거래 입력의 '남은 현금'이 -2,506 JPY처럼 줄어든 것으로 보임 |
 | I-001 | ✅ | - | 테스트 | 자동 테스트 0개 → dbManager 핵심 로직 테스트 추가 |
 | I-002 | ✅ | - | 정리 | 죽은 코드(trips 테이블·함수, holidays 테이블, 미사용 함수) 정리 |
 | I-003 | ✅ | - | 구조 | 요약 SQL 함수 9개 복붙 → 공통 함수 |
@@ -194,6 +195,7 @@
 | I-073 | ✅ | - | AI 입력 | 여행 일정의 결제는 세부카테고리가 비고, 꼭 맞는 세부카테고리가 없을 때 비슷한 것이나 새로 만들 것을 권하지 않음 |
 | I-074 | ✅ | - | AI | GPT·Grok·DeepSeek·OpenRouter도 쓰고, 고른 AI가 안 될 때 예비 AI로 한 번 더 |
 | I-075 | ✅ | - | AI | AI 키 넣기가 어려움 — 키 페이지를 찾아가 복사해 와 붙여넣고 연결 확인·저장까지 직접 해야 함 |
+| I-076 | ✅ | - | 여행 현금 | 여행 지갑이 뽑은 현금만 세어 교통카드(ICOCA 등)에 충전한 돈과 그 잔액을 관리할 수 없음 |
 
 
 ## 상세
@@ -1125,6 +1127,15 @@
 - 해결: Gemini 429는 혼잡처럼 같은 등급·더 싼 다른 모델로 바꾸고(perModel, 기다리지는 않음), 생각 폭주(생각 토큰이 상한의 절반 이상)는 thinkingLevel low로 한 번 더(그 칸을 모르면 칸 없이), 빈 답·해석 실패는 같은 모델로 한 번 더 묻되(생각을 줄여 다시 물은 뒤에는 묻지 않아 한 분석에 Gemini 요청은 많아야 셋), 실패는 AI·모델·상태 코드와 함께 오류 기록에 남기고(다른 모델·예비 AI가 살린 실패도 '대신 답함'으로, 바뀌는 대기 초는 지워 같은 실패를 한 줄로 셈, 취소·되묻기 제외), 대신 답한 이유(붐빔·한도·예비 AI·내린 모델)를 화면에 알린다(fallbackNote).
 - 파일: src/services/aiClient.js(quotaError perModel·analyzeWith·tryAlternates·callGemini geminiRunaway·withFallbackOptions·noteFailure·fallbackNote), src/components/AIEntry/ReceiptPanel.js·TextPanel.js, src/components/CardStatement/CardStatementModal.js, src/components/SummaryView/MonthlyReport.js, src/components/TransactionList/FilterSummary.js, public/privacy.html(오류 기록), AGENTS.md, 테스트(aiClient·aiProviders(새)·ReceiptPanel·TextPanel·CardStatementModal)
 
+### B-104 엔화를 환전·출금한 기록이 없는데 거래 입력의 '남은 현금'이 -2,506 JPY처럼 줄어든 것으로 보임
+- 상태: ✅ 해결 (2026-12-15)
+- 심각도: 중간
+- 영역: 여행 현금
+- 문제: 히로시마 여행에서 엔화 현금을 뽑거나 환전한 기록이 없는데 거래 입력 창의 '남은 현금'이 -2,506 JPY로 보였다(사용자 제보).
+- 원인: getEventWallets가 일정에 환율이 있는 통화는 넣은 기록(흐름)이 없어도 지갑으로 보이고, 결제수단 '현금'에 그 통화 금액이 적힌 거래를 모두 빼서 넣은 돈 없이 쓴 돈만 남았다(원화는 이미 '환전 기록이 있을 때만' 세던 규칙을 외화에는 쓰지 않았다).
+- 해결: 흐름(환전·출금·충전·이월)이 하나라도 있는 (지갑, 통화)만 지갑으로 세고, 그 밖에서 현금(카드)으로 적은 외화 사용은 빼지 않고 현금 관리 › 지갑에 '기록 없이 쓴 돈'으로 거래 목록과 함께 보여 환전을 적을지·결제수단을 고칠지 고르게 했다(원화 현금은 예전처럼 알리지 않음).
+- 파일: src/services/db/tripCash.js(computeEventWallets·getEventUntrackedCash), src/components/TripCash/TripCashModal.js·.css(UntrackedNotice), src/components/TransactionForm/TripAmountSection.js, 테스트(tripCash(새)·walletBadge(새)·TripCashModal(새))
+
 ### I-001 자동 테스트 0개 → dbManager 핵심 로직 테스트 추가
 - 상태: ✅ 해결 (2026-11-07)
 - 영역: 테스트
@@ -1745,3 +1756,12 @@
 - 원인: 키 만들기 페이지로 가는 단추·붙여넣기 단추·키 모양으로 회사를 알아보는 기능이 없었고, 로그인만으로 키를 받는 방법(OpenRouter PKCE)도 쓰지 않았다.
 - 해결: 회사마다 '키 만들기 페이지 열기' 단추와 세 단계 안내(무엇을 누를지)를 두고, '붙여넣기' 단추(또는 칸에 붙여넣기 — 키보드 클립보드 칩처럼 paste 이벤트 없이 들어온 키도)로 받은 글에서 키만 꺼내(앞머리가 붙어도 글 속 키 모양을 찾음) 모양으로 회사를 골라 주고(다른 회사 칸이면 그 회사로) 연결을 확인해 되면 바로 저장한다(처음 쓰는 짧은 설정은 그대로 이어 감, 틀린 키는 저장하지 않고 이유를 보임). 처음이면 Gemini(무료)를 권한다. OpenRouter는 '로그인해 연결' 단추 하나로 키 복사 없이 연결한다(PKCE — 확인용 값은 이 기기에 2시간, 돌아온 code는 index.js가 MSAL보다 먼저 받아 주소에서 지우되 이 기기에서 시작한 연결일 때만 받아 두고('?code='로 덧붙여 와도 받음), 로그인 뒤 App이 한 번에 하나만 키로 바꿔 저장·다른 기기와 맞춘다. 가계부를 다시 불러와도 끊지 않고 인터넷이 끊겼으면 code를 남겨 연결되면 다시 하며, 크레딧을 충전하지 않은 계정이면 사진을 읽는 무료 모델로 정해 준다. 떠날 때 '사이트를 나갈까요?'를 묻지 않고, 입력 중인 짧은 설정에서는 다녀오지 않는다). 다른 회사는 다른 앱에 로그인으로 키를 주지 않아 붙여넣기로만 한다. 개인정보처리방침에 붙여넣기(클립보드 읽기)와 OpenRouter 로그인 연결을 적었다.
 - 파일: src/services/aiConnect.js(새), src/services/aiClient.js(exchangeOpenRouterCode·openRouterKeyInfo·keyHelp), src/index.js, src/components/App/App.js, src/components/AIEntry/AISettingsForm.js·AIEntry.css, public/privacy.html, AGENTS.md, 테스트(aiConnect(새)·AISettingsForm)
+
+### I-076 여행 지갑이 뽑은 현금만 세어 교통카드(ICOCA 등)에 충전한 돈과 그 잔액을 관리할 수 없음
+- 상태: ✅ 해결 (2026-12-15)
+- 심각도: -
+- 영역: 여행 현금
+- 문제: 여행 현금 관리는 환전·출금한 현금만 세어, 교통카드에 충전한 돈과 카드로 낸 교통비·남은 카드 잔액을 함께 볼 수 없었다(사용자 요청).
+- 원인: 현금 흐름(event_cash_flows)에 어느 지갑인지가 없어 지갑이 통화마다 '현금' 하나뿐이었고, 지갑에서 쓴 돈도 결제수단 '현금' 거래만 셌다.
+- 해결: 흐름에 지갑(wallet — 빈 값은 현금, 그 밖은 충전 카드의 결제수단 이름)을 두어 (지갑, 통화)마다 잔액을 세고, 그 결제수단으로 낸 여행 거래가 카드 잔액을 줄이게 했다. 현금 관리 › 환전·충전에 '교통카드 충전'(카드 고르기·새 카드는 결제수단으로 함께 만듦, 이 여행의 현금에서 옮기면 현금이 줄고 원가 환율도 넘겨받음(transfer_out ↔ transfer_in, 일정 환율에는 세지 않음), 그 밖의 돈이면 낸 원화(모르면 비움·일정 환율로 셈)와 출금 계좌), 실물 정산·종료 처리를 지갑별로(카드는 '현금으로 돌려받기'·환불 후 입금·다음 여행으로 카드째 이월·비우기), 내역에 지갑별 누적 잔액을 두고, 거래 입력의 남은 현금 표시·캘린더 줄에 카드 잔액을 함께 보인다(고른 결제수단의 지갑만 이번 거래를 뺌). 충전 기록이 있는 결제수단은 지울 수 없다. AI 명령으로 환전·출금 기록(trip_cash_add)과 교통카드 충전(trip_card_charge — 지금 여행 중이면 일정을 말하지 않아도 됨, 기록된 현금이 없으면 카드 잔액만 적는다고 알림, 되돌리면 새로 만든 결제수단도 안 쓰면 지움)을 할 수 있게 했다('충전'은 '전기차 충전' 같은 거래와 헷갈리지 않게 교통카드 이름·외화 금액과 함께일 때만 명령으로 읽음). 카드 결제로 충전한 금액은 카드 대조에서 가계부에 없는 결제로 보일 수 있다.
+- 파일: src/services/db/tripCash.js(moveWalletMoney·chargeCardWallet·지갑별 reconcile/close), src/services/db/schema.js(event_cash_flows.wallet, 버전 10), src/services/db/masterData.js(getPaymentMethodUsage cashWallets), src/services/db/listUndo.js, src/components/TripCash/TripCashModal.js·.css(CardChargeForm), src/components/TransactionForm/TripAmountSection.js, src/components/CalendarView/CalendarView.js, src/components/SettingsView/settingsUtils.js, src/services/aiCommandTripCash.js(새), src/services/aiCommand.js(COMMAND_RE·foreign_amount·[규칙]), public/privacy.html(AI 명령), AGENTS.md, 테스트(tripCash(새)·TripCashModal(새)·walletBadge(새)·aiCommandTripCash(새))

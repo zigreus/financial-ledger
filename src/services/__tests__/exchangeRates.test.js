@@ -7,7 +7,8 @@ const ok = body => ({ ok: true, json: async () => body });
 
 test('원화 기준 표 하나로 통화마다 1단위가 몇 원인지 — 원화·이상한 값·표에 없는 통화는 뺀다', async () => {
   const fetchImpl = vi.fn(async () => ok({ date: '2026-12-04', krw: TABLE }));
-  const rates = await fetchKrwRates(['JPY', 'usd', 'KRW', 'EUR', 'XYZ', '엔', ''], { fetchImpl });
+  // 표의 날짜가 7일 안이어야 쓴다 — 실제 오늘에 기대지 않게 그 다음 날로 고정
+  const rates = await fetchKrwRates(['JPY', 'usd', 'KRW', 'EUR', 'XYZ', '엔', ''], { fetchImpl, now: Date.UTC(2026, 11, 5, 3) });
   expect(rates).toEqual({ JPY: 8.175597, USD: 1379.995584 });
   // 보내는 것은 정해진 주소뿐(쓴 통화를 보내지 않는다), 브라우저에 오래 보관된 표를 쓰지 않는다
   expect(fetchImpl).toHaveBeenCalledTimes(1);

@@ -40,6 +40,7 @@ AI 명령의 구조는 I-051(처음), I-068(할 일 모듈), I-070(반복 일정
 | 일정·반복·나라와 환율 | `src/services/aiCommandCalendar.js` | `calendarPromptLines` |
 | 계좌·고정 입출금·입출금 기록 | `src/services/aiCommandAccounts.js` | `accountPromptLines` |
 | 가계부 설정·구독 표시 | `src/services/aiCommandSettings.js` | `settingsPromptLines` |
+| 여행 현금 환전·출금 기록, 교통카드 충전 | `src/services/aiCommandTripCash.js` | `tripCashPromptLines` |
 | 거래·정기지출·목표·예산·선택 기능·화면·목록 더하기 | `src/services/aiCommand.js` 본체(옛 방식 — 새 할 일은 모듈에) | `buildCommandPrompt` |
 
 맞는 곳이 없으면 `aiCommand<영역>.js`를 새로 만들고 `aiCommand.js`의 `MORE_ACTIONS`에 펼쳐 넣고 `buildCommandPrompt`에 `...xxxPromptLines(db)`를 더한다.

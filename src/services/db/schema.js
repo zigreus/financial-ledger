@@ -300,7 +300,7 @@ export async function initSQL() {
 // ── 스키마 버전 · 마이그레이션 ─────────────────────────────────────
 // 새 컬럼은 COLUMN_MIGRATIONS에 한 줄 추가한다. 새 테이블은 SCHEMA에 CREATE TABLE IF NOT EXISTS로 추가한다.
 // 실제로 무언가 바뀌었을 때만 didMigrate가 참이 되어야 한다 — 참이면 로드 직후 OneDrive에 다시 저장한다.
-export const SCHEMA_VERSION = 9; // 4: category_budgets (I-025), 5: accounts.count_income (I-026), 6: 구독 표시 (I-027), 7: 연말정산 분류 (I-029), 8: 여행 정산 (I-030), 9: 반복 일정·일정 종류 (I-069)
+export const SCHEMA_VERSION = 10; // 4: category_budgets (I-025), 5: accounts.count_income (I-026), 6: 구독 표시 (I-027), 7: 연말정산 분류 (I-029), 8: 여행 정산 (I-030), 9: 반복 일정·일정 종류 (I-069), 10: 충전 카드 지갑 (I-076)
 
 const COLUMN_MIGRATIONS = [
   // [테이블, 컬럼, 정의]
@@ -319,6 +319,8 @@ const COLUMN_MIGRATIONS = [
   ['event_cash_flows', 'account_tx_id', 'INTEGER DEFAULT NULL'],   // 계좌 출금/입금 기록
   ['event_cash_flows', 'linked_flow_id', 'INTEGER DEFAULT NULL'],  // 이월 나감 ↔ 이월 들어옴
   ['event_cash_flows', 'linked_tx_id', 'INTEGER DEFAULT NULL'],    // 재환전의 환차손익 거래
+  // 어느 지갑의 흐름인지(I-076) — 빈 문자열은 현금, 그 밖은 교통카드 같은 충전 카드의 결제수단 이름(payment_methods.name 참조)
+  ['event_cash_flows', 'wallet', "TEXT NOT NULL DEFAULT ''"],
   // 누가 쓴 거래인지 — members.name을 이름으로 참조한다. 빈 문자열은 '지정 안 함' (I-013)
   ['transactions', 'member', "TEXT DEFAULT ''"],
   // 카테고리 예산: 상시 값을 쓰기 시작한 달 / 상시를 바꿀 때 남긴 그때 예산 (I-025 — 처음 만든 표에는 없었다)

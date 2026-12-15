@@ -475,8 +475,9 @@ export function ensureSubCategoriesExist(db, subcats) {
 
 /**
  * 결제수단을 쓰는 곳별 건수 (B-021)
- * { transactions, discountRules, recurring, favorites, accountItems }
+ * { transactions, discountRules, recurring, favorites, accountItems, cashWallets }
  * accountItems: 계좌 고정항목의 '카드 자동 집계' 결제수단 (삭제된 항목 제외)
+ * cashWallets: 여행 현금 관리의 충전 카드 기록(교통카드 충전 등, I-076) — 지우면 그 카드 잔액을 셀 수 없다
  */
 export function getPaymentMethodUsage(db, name) {
   return {
@@ -489,6 +490,7 @@ export function getPaymentMethodUsage(db, name) {
       'SELECT COUNT(*) FROM account_recurring_items WHERE auto_payment_method = ? AND COALESCE(is_active, 1) = 1',
       [name]
     ),
+    cashWallets: countRows(db, "SELECT COUNT(*) FROM event_cash_flows WHERE wallet = ? AND wallet != ''", [name]),
   };
 }
 

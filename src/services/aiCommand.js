@@ -49,8 +49,12 @@ import { CALENDAR_ACTIONS, calendarPromptLines, sameEvent } from './aiCommandCal
 import { LIST_ACTIONS, listPromptLines } from './aiCommandLists';
 import { ACCOUNT_ACTIONS, accountPromptLines } from './aiCommandAccounts';
 import { SETTING_ACTIONS, settingsPromptLines } from './aiCommandSettings';
+import { TRIP_CASH_ACTIONS, tripCashPromptLines } from './aiCommandTripCash';
 
 // ── 말한 글이 '명령'처럼 보이는지 ─────────────────────────────────
+
+// 여행에서 충전해 쓰는 교통카드 이름 (I-076)
+const TRANSIT_CARD = '교통\\s*카드|IC\\s*카드|ICOCA|icoca|Suica|SUICA|suica|PASMO|pasmo|이코카|스이카|파스모|티머니|옥토퍼스|이지\\s*카드';
 
 // 새 거래 말고 다른 일을 시키는 말 — 이런 말이 있으면 명령으로 읽는다(새 거래만 있으면 말로 입력에 넘긴다).
 // 넓게 잡는다: 거래 추가를 명령으로 잘못 보내도 AI가 새 거래로 돌려주어 말로 입력으로 넘어가지만, 명령을 말로 입력에 보내면 못 알아듣는다.
@@ -61,6 +65,10 @@ const COMMAND_RE = new RegExp([
   '얼마나|얼마\\s*(썼|나왔|였|야|지|들었|냈)|합계|몇\\s*건|보여\\s*줘|찾아',
   '카테고리|결제\\s*수단|구성원|테마|다크|어둡게|밝게|글씨|화면|열어\\s*줘|가\\s*줘',
   '일정|캘린더|달력|환율',
+  // 여행 현금·교통카드(I-076) — "엔화 3만엔 환전 27만원", "ICOCA 2000엔 충전", "현금 인출 2만엔".
+  // '충전'만으로는 잡지 않는다 — "전기차 충전 12000원"은 흔한 거래다. 교통카드 이름이나 외화 금액과 함께일 때만
+  '환전|인출',
+  `(${TRANSIT_CARD}).{0,20}충전|충전.{0,20}(${TRANSIT_CARD})|\\d\\s*(엔|달러|유로|위안|바트|동)(?![가-힣]).{0,20}충전|충전.{0,20}\\d\\s*(엔|달러|유로|위안|바트)(?![가-힣])`,
   // 반복 일정(I-070) — "매주 화요일 수영 넣어 줘", "토요일마다 축구 등록해 줘", "다음 주 수영은 쉬어", "수영은 이번 달까지만".
   // 매주·마다는 일정 만드는 말과 함께일 때만(사이에 금액이 있어도 — "매월 넷플릭스 13500원 추가"는 정기지출로 읽힌다),
   // 또는 숫자 없이 "매주 화요일 수영"만 말했을 때. '등록비'·'등록금'은 거래다
@@ -71,7 +79,7 @@ const COMMAND_RE = new RegExp([
 ].join('|'));
 
 // 할 일 모듈의 것 — { auto, help, plan, run, undo } (aiCommandShared 머리말, I-068)
-const MORE_ACTIONS = { ...CALENDAR_ACTIONS, ...LIST_ACTIONS, ...ACCOUNT_ACTIONS, ...SETTING_ACTIONS };
+const MORE_ACTIONS = { ...CALENDAR_ACTIONS, ...LIST_ACTIONS, ...ACCOUNT_ACTIONS, ...SETTING_ACTIONS, ...TRIP_CASH_ACTIONS };
 
 /** 거래 추가 말고 다른 일을 시키는 글인지 (카드 문자는 먼저 걸러진다) */
 export function looksLikeCommand(text) {
@@ -167,6 +175,7 @@ const SCHEMA = {
               event_id: num('tx_update로 거래를 넣을 일정 번호, 일정에서 빼려면 -1, 그대로면 0'),
               discount: num('tx_update의 새 할인 금액(원), 할인을 없애려면 -1, 그대로면 0'),
               rate: num('여행 일정의 환율 — 외화 1단위의 원화 (엔화 100엔=950원이면 9.5), 모르면 0'),
+              foreign_amount: num('환전해 받은 외화·교통카드에 충전한 금액 (3만엔이면 30000), 아니면 0'),
               percent: num('할인 규칙의 할인율(%) — 1% 할인이면 1'),
               min_amount: num('할인 규칙의 최소 결제 금액(원) — "1만원 이상"이면 10000, 없으면 0'),
               balance: str('계좌의 지금 잔액(원, 숫자만) — 잔액을 말하지 않았으면 반드시 빈 문자열(0이 아니다)'),
@@ -233,6 +242,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     ...settingsPromptLines(db),
     '',
     ...calendarPromptLines(db, today),
+    ...tripCashPromptLines(db, today),
     '',
     ...accountPromptLines(db),
     '',
@@ -251,11 +261,12 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- add_category / add_sub_category / add_payment_method / add_member: 목록에 새 이름 (setting.name, 세부카테고리는 setting.parent)',
     ...Object.values(MORE_ACTIONS).map(h => h.help),
     '- open: 화면 열기 (setting.key 화면 키)',
-    '- unsupported: 앱이 할 수 없는 요청 — summary에 무엇을 못 하는지 (예: 순서 바꾸기, 여행 정산·환전 기록, 가져오기·내보내기·백업, 공유, AI 키·AI 고르기(예비 AI 포함), 로그아웃은 화면에서)',
+    '- unsupported: 앱이 할 수 없는 요청 — summary에 무엇을 못 하는지 (예: 순서 바꾸기, 여행 일행 정산, 가져오기·내보내기·백업, 공유, AI 키·AI 고르기(예비 AI 포함), 로그아웃은 화면에서)',
     '',
     '[규칙]',
     '- 새 지출을 기록하라는 말은 actions가 아니라 entries에 넣는다 (금액·결제수단을 몰라도 넣는다 — 계좌이체로 낸 돈도 지출이다). 계좌 내역에 입금·출금을 적어 달라고 콕 집어 말할 때만 account_tx_add.',
     '- 바꾸지 않는 칸은 비워 둔다 — 특히 changes.balance는 잔액을 말하지 않았으면 0이 아니라 빈 문자열, setting.value는 고를 값을 말하지 않았으면 빈 문자열.',
+    '- 여행 중 환전·현금 출금(trip_cash_add)과 교통카드 충전(trip_card_charge)은 지출이 아니라 지갑으로 옮긴 것이라 entries에 넣지 않는다. 그 카드로 낸 교통비는 entries(결제수단은 그 카드 이름). 여행과 상관없이 평소처럼 교통카드 충전을 지출로 적는 말은 entries.',
     '- event_add는 일정을 만들어(추가해·등록해·넣어) 달라고 할 때만 쓴다. 일정에서 쓴 돈("엄마 생신 케이크 3만원", "여행 일정에 숙소 20만원")은 entries에만 넣고 일정을 만들지 않는다.',
     '- 반복 일정 만들기(event_add): "매주 화요일 수영", "매월 셋째 주 토요일 모임"은 changes.repeat에 RRULE(BYDAY·BYMONTHDAY·BYMONTH를 말한 대로)을, changes.date에 오늘 이후 첫 반복 날을 적는다. 음력은 FREQ=YEARLY;RSCALE=KOREAN;BYMONTH=음력 달;BYMONTHDAY=음력 날 ("음력 3월 5일 아빠 생신").',
     '- 반복 일정 고치기: 한 날만 빼면 event_skip. 반복을 바꾸면 event_update의 changes.repeat에 [반복 일정]의 RRULE을 고친 전체를 적고 날짜 칸은 비운다. 끝내면("이번 달까지만", "그만") COUNT 대신 UNTIL=마지막 날. 반복을 아예 없애 하루 일정으로 할 때만 NONE.',

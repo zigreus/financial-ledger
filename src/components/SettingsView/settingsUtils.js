@@ -14,7 +14,7 @@ export function dropTargetIndex(items, dragId, dropIdx, sameGroup = () => true) 
 export function usageText(usage) {
   const labels = {
     transactions: '거래', recurring: '정기지출', favorites: '즐겨찾기',
-    discountRules: '할인규칙', accountItems: '계좌 고정항목',
+    discountRules: '할인규칙', accountItems: '계좌 고정항목', cashWallets: '여행 충전 카드 기록',
   };
   return Object.entries(labels)
     .filter(([key]) => usage[key] > 0)
