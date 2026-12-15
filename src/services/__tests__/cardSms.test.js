@@ -285,6 +285,6 @@ describe('추천 만들기', () => {
     const db = makeDb();
     const { items } = buildSmsSuggestions(db, OVERSEAS, { today: TODAY });
     expect(items[0]).toMatchObject({ amount: null, currency: 'USD', foreignAmount: 12.5 });
-    expect(items[0].warnings.join(' ')).toMatch(/여행 일정이 없습니다/);
+    expect(items[0].warnings.join(' ')).toMatch(/이 날짜에 USD 여행 일정이 없어요 — 원화 금액을 직접 입력하세요/);
   });
 });

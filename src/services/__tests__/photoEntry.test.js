@@ -467,7 +467,7 @@ test('외화 영수증인데 원화를 구할 환율이 없으면 오늘 환율�
     const { suggestions: [jpy, krw] } = await analyzePhotos({ db, ai: { provider: 'gemini', apiKey: 'k', model: 'm' }, parts: [] });
     expect(jpy).toMatchObject({
       amount: 9811, foreignAmount: 1200, rate: 8.175597, event_id: null,
-      warnings: [TODAY_RATE_WARNING, 'JPY 여행 일정이 없어 원화 금액만 기록됩니다'],
+      warnings: [TODAY_RATE_WARNING, '이 날짜에 JPY 여행 일정이 없어 원화 금액만 기록됩니다'],
     });
     expect(jpy.sources.amount).toBe('fx');
     expect(krw).toMatchObject({ amount: 5000, warnings: [] });
@@ -477,7 +477,7 @@ test('외화 영수증인데 원화를 구할 환율이 없으면 오늘 환율�
   // 연결이 없으면(테스트는 환율 자료에 닿지 않는다) 원화는 비워 두고 직접 넣게 한다
   clearRateCache();
   const { suggestions: [offline] } = await analyzePhotos({ db, ai: { provider: 'gemini', apiKey: 'k', model: 'm' }, parts: [] });
-  expect(offline).toMatchObject({ amount: null, foreignAmount: 1200, warnings: ['JPY 결제지만 이 통화의 여행 일정이 없습니다 — 원화 금액을 직접 입력하세요'] });
+  expect(offline).toMatchObject({ amount: null, foreignAmount: 1200, warnings: ['이 날짜에 JPY 여행 일정이 없어요 — 원화 금액을 직접 입력하세요'] });
 });
 
 test('사진도 꼭 맞는 세부카테고리가 없으면 새로 만들 것을 권하고(category_new), 지시문에 그 규칙이 들어간다 (I-073)', () => {

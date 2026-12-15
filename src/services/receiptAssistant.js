@@ -321,20 +321,23 @@ export function resolveDate(raw, today, readSource, aheadDays = 1) {
 }
 
 /**
- * 외화 결제가 속할 여행 일정 — 날짜가 겹치는 일정, 없으면 가장 최근 일정.
- * preferId: 사용자가 말한 일정(말로 입력, I-067) — 그 통화가 있는 여행이면 그것이 먼저
+ * 외화 결제가 속할 여행 일정 — 사용자가 말한 일정(preferId, 말로 입력 — I-067)이 그 통화의 여행이면 그것,
+ * 아니면 결제 날짜가 기간에 드는 그 통화의 여행. 둘 다 아니면 null — 일정과 상관없는 외화 결제(해외 구독 등)를
+ * 가장 최근 여행에 붙이지 않는다(그때는 오늘 환율로 원화만, B-105)
  */
 export function findTrip(db, currency, date, preferId = null) {
   const candidates = tripEventsOf(db)
     .map(ev => ({ ev, country: ev.countries.find(c => String(c.currency).trim().toUpperCase() === currency) }))
     .filter(x => x.country);
-  if (!candidates.length) return null;
   const preferred = preferId ? candidates.find(({ ev }) => ev.id === preferId) : null;
   if (preferred) return preferred;
-  const inRange = candidates.find(({ ev }) =>
-    ev.date_from && date >= ev.date_from && date <= (ev.date_to || ev.date_from));
-  if (inRange) return inRange;
-  return candidates.sort((a, b) => (b.ev.date_from || '').localeCompare(a.ev.date_from || ''))[0];
+  // 예전에 앞뒤가 바뀌어 저장된 기간도 바로잡아 본다 (getCalendarEventsInRange와 같게)
+  return candidates.find(({ ev }) => {
+    if (!ev.date_from || !date) return false;
+    const to = ev.date_to || ev.date_from;
+    const [a, b] = ev.date_from <= to ? [ev.date_from, to] : [to, ev.date_from];
+    return date >= a && date <= b;
+  }) || null;
 }
 
 /** 세부내역이 카테고리·세부카테고리 이름을 되풀이할 뿐인지 (공백·기호 무시) */
@@ -730,13 +733,17 @@ export const isSpokenPaymentWarning = w => String(w || '').startsWith(SPOKEN_PAY
 /** 같은 결제수단 표현인지 — '신한'과 '신한카드'처럼 끝말만 다르면 같다 (덧붙여 다시 정리할 때 말이 바뀌었는지 본다) */
 export const samePaymentPhrase = (a, b) => normalizeName(a).replace(PAYMENT_SUFFIX_RE, '') === normalizeName(b).replace(PAYMENT_SUFFIX_RE, '');
 
+/** 외화 결제가 여행 일정에 붙지 않아(말하지 않았고 날짜도 그 통화의 여행 기간이 아님) 외화는 남지 않는다는 알림 (B-105) */
+export const noTripWarning = currency => `이 날짜에 ${currency} 여행 일정이 없어 원화 금액만 기록됩니다`;
+
 /** 오늘 환율로 원화를 셌다는 알림 (I-072) */
 export const TODAY_RATE_WARNING = '원화는 오늘 환율로 계산했어요 — 실제 결제 금액과 다를 수 있어요';
 
 /**
  * 금액·통화 → 원화 금액, 외화면 여행 일정·환율까지 (preferEventId: 사용자가 말한 일정 — findTrip).
- * fxRates: 오늘 환율 { 통화: 1단위의 원화 } (services/exchangeRates) — 여행 일정에 환율이 없거나 그 통화의 여행 일정이
- * 없을 때만 그것으로 원화를 센다(todayRate, I-072). 일정에 정해 둔 환율이 먼저다.
+ * fxRates: 오늘 환율 { 통화: 1단위의 원화 } (services/exchangeRates) — 여행 일정에 환율이 없거나 붙일 여행 일정이
+ * 없을 때(말하지 않았고 날짜도 그 통화의 여행 기간이 아님 — findTrip, B-105)만 그것으로 원화를 센다(todayRate, I-072).
+ * 일정에 정해 둔 환율이 먼저다.
  * 반환: { amount, currency, foreignAmount, rate, todayRate, event_id, eventTitle, warnings }
  */
 export function resolveAmount(db, { total, currency: rawCurrency, date, preferEventId = null, fxRates = null }) {
@@ -769,9 +776,9 @@ export function resolveAmount(db, { total, currency: rawCurrency, date, preferEv
       else warnings.push(`'${out.eventTitle}' 일정에 ${currency} 환율이 없어 원화 금액은 직접 입력해야 합니다`);
     } else if (fx > 0) {
       applyTodayRate();
-      warnings.push(`${currency} 여행 일정이 없어 원화 금액만 기록됩니다`);
+      warnings.push(noTripWarning(currency));
     } else {
-      warnings.push(`${currency} 결제지만 이 통화의 여행 일정이 없습니다 — 원화 금액을 직접 입력하세요`);
+      warnings.push(`이 날짜에 ${currency} 여행 일정이 없어요 — 원화 금액을 직접 입력하세요`);
     }
   }
   return out;

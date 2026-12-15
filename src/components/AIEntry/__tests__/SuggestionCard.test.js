@@ -62,7 +62,7 @@ const read = (db, entries, opts) => buildPhotoSuggestions(db, { is_payment: true
 test("원화를 오늘 환율로 셌으면 금액 줄에 '오늘 환율' — 목록에서 원화를 직접 고치면 그 표시·알림을 지우고 환율도 맞춘다 (I-072)", async () => {
   const db = await ledger();
   const [s] = read(db, [photo()], { fxRates: { JPY: 8.175597 } });
-  expect(s).toMatchObject({ amount: 24527, rate: 8.175597, warnings: [TODAY_RATE_WARNING, 'JPY 여행 일정이 없어 원화 금액만 기록됩니다'] });
+  expect(s).toMatchObject({ amount: 24527, rate: 8.175597, warnings: [TODAY_RATE_WARNING, '이 날짜에 JPY 여행 일정이 없어 원화 금액만 기록됩니다'] });
   act(() => root.render(<SuggestionDetails suggestion={s} amountSource="receipt" />));
   const amountRow = [...container.querySelectorAll('.rs-row')].find(r => r.querySelector('.rs-row-label').textContent === '금액');
   expect(amountRow.querySelector('.rs-row-value').textContent).toBe('3,000 JPY ≈ 24,527원1 JPY = 8.18원');
@@ -71,7 +71,7 @@ test("원화를 오늘 환율로 셌으면 금액 줄에 '오늘 환율' — 목
   // 원화 말고 다른 것을 고치면 그대로
   expect(patchListItem({ s, checked: false }, { detail: '예약금' }).s.sources.amount).toBe('fx');
   const edited = patchListItem({ s, checked: false }, { amount: 25500 }).s;
-  expect(edited).toMatchObject({ amount: 25500, rate: 8.5, warnings: ['JPY 여행 일정이 없어 원화 금액만 기록됩니다'] });
+  expect(edited).toMatchObject({ amount: 25500, rate: 8.5, warnings: ['이 날짜에 JPY 여행 일정이 없어 원화 금액만 기록됩니다'] });
   expect(edited.sources.amount).toBeUndefined();
   expect(s.sources.amount).toBe('fx'); // 처음 읽은 추천은 그대로(읽은 값으로 되돌리기)
 });

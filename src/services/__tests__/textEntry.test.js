@@ -148,7 +148,7 @@ describe('정리 결과', () => {
     // 여행 일정이 없으면 원화만 기록된다고 알린다
     analyzeWithAI.mockResolvedValueOnce({ entries: [entry({ detail: '아마존', amount: 10, currency: 'EUR', krw_amount: 15000 })], question: '' });
     const [eur] = await parse(db, '아마존 10유로, 원화로 만오천원');
-    expect(eur).toMatchObject({ amount: 15000, event_id: null, warnings: ['EUR 여행 일정이 없어 원화 금액만 기록됩니다'] });
+    expect(eur).toMatchObject({ amount: 15000, event_id: null, warnings: ['이 날짜에 EUR 여행 일정이 없어 원화 금액만 기록됩니다'] });
   });
 
   describe('외화인데 원화를 구할 환율이 없으면 오늘 환율로 센다 (I-072)', () => {
@@ -163,7 +163,7 @@ describe('정리 결과', () => {
       const fetch = rateFetch();
       vi.stubGlobal('fetch', fetch);
       analyzeWithAI.mockResolvedValueOnce({
-        entries: [entry({ merchant: '미라이 메디컬센터', detail: '진료예약금', amount: 3000, currency: 'JPY', event_id: 0 })], question: '',
+        entries: [entry({ merchant: '미라이 메디컬센터', detail: '진료예약금', amount: 3000, currency: 'JPY', event_id: trip })], question: '',
       });
       const [s] = await parse(db, '히로시마 일정, 진료예약 미라이 메디컬센터 3000엔 예약금');
       expect(s).toMatchObject({
@@ -199,10 +199,43 @@ describe('정리 결과', () => {
       });
       const [amazon, hotel] = await parse(db, '아마존 20달러, 호텔 100달러 원화로 14만원');
       expect(amazon).toMatchObject({
-        amount: 27600, foreignAmount: 20, event_id: null, warnings: [TODAY_RATE_WARNING, 'USD 여행 일정이 없어 원화 금액만 기록됩니다'],
+        amount: 27600, foreignAmount: 20, event_id: null, warnings: [TODAY_RATE_WARNING, '이 날짜에 USD 여행 일정이 없어 원화 금액만 기록됩니다'],
       });
-      expect(hotel).toMatchObject({ amount: 140000, rate: 1400, warnings: ['USD 여행 일정이 없어 원화 금액만 기록됩니다'] });
+      expect(hotel).toMatchObject({ amount: 140000, rate: 1400, warnings: ['이 날짜에 USD 여행 일정이 없어 원화 금액만 기록됩니다'] });
       expect(hotel.sources.amount).toBeUndefined();
+    });
+
+    test('말하지 않았고 날짜도 그 통화의 여행 기간이 아니면 여행에 붙이지 않고 오늘 환율로 원화만 — 기간 안이면 붙인다 (B-105)', async () => {
+      const db = makeDb();
+      db.run("INSERT INTO budget_categories (name) VALUES ('여행'),('구독')");
+      db.run("INSERT INTO sub_categories (budget_category, name) VALUES ('여행','기타'),('구독','AI')");
+      // 달러도 적어 둔 지난 여행(환율 없음)과 다음 달 여행 — 해외 구독 결제와 상관없다
+      const taichung = addCalendarEvent(db, { title: '타이중', date_from: '2026-10-01', date_to: '2026-10-05', event_type: 'trip' });
+      addEventCountry(db, taichung, '대만', 'USD', 0);
+      const later = addCalendarEvent(db, { title: '하와이', date_from: '2026-12-20', date_to: '2026-12-24', event_type: 'trip' });
+      addEventCountry(db, later, '미국', 'USD', 1400);
+      const fetch = rateFetch();
+      vi.stubGlobal('fetch', fetch);
+      analyzeWithAI.mockResolvedValueOnce({
+        entries: [entry({ date: '2026-11-07', merchant: '엔트로픽', detail: '엔트로픽', amount: 220, currency: 'USD', category: '구독 > AI' })],
+        question: '',
+      });
+      const [s] = await parse(db, '어제 엔트로픽 220달러를 원화로 바꿔서 입력. 정기결제');
+      expect(s).toMatchObject({
+        amount: 303599, currency: 'USD', foreignAmount: 220, event_id: null, eventTitle: '',
+        budget_category: '구독', sub_category: 'AI',
+        warnings: [TODAY_RATE_WARNING, '이 날짜에 USD 여행 일정이 없어 원화 금액만 기록됩니다'],
+      });
+      expect(s.sources).toMatchObject({ amount: 'fx', category: 'ai' });
+      expect(s.sources.event).toBeUndefined();
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      // 날짜가 여행 기간이면 그 여행에 붙이고(일정의 환율로) 한 번 확인받는다
+      analyzeWithAI.mockResolvedValueOnce({
+        entries: [entry({ date: '2026-10-03', detail: '야시장', amount: 10, currency: 'USD', category: '식비 > 점심' })], question: '',
+      });
+      const [inTrip] = await parse(db, '10월 3일 야시장 10달러');
+      expect(inTrip).toMatchObject({ event_id: taichung, budget_category: '여행', sources: { event: 'trip' } });
     });
 
     test('환율을 못 받으면(연결 없음) 예전처럼 원화 금액을 묻는다', async () => {
@@ -210,8 +243,8 @@ describe('정리 결과', () => {
       const trip = addCalendarEvent(db, { title: '히로시마', date_from: '2026-12-20', date_to: '2026-12-24', event_type: 'trip' });
       addEventCountry(db, trip, '일본', 'JPY', 0);
       vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
-      analyzeWithAI.mockResolvedValueOnce({ entries: [entry({ detail: '예약금', amount: 3000, currency: 'JPY' })], question: '' });
-      const [s] = await parse(db, '예약금 3000엔');
+      analyzeWithAI.mockResolvedValueOnce({ entries: [entry({ detail: '예약금', amount: 3000, currency: 'JPY', event_id: trip })], question: '' });
+      const [s] = await parse(db, '히로시마 예약금 3000엔');
       expect(s).toMatchObject({ amount: null, foreignAmount: 3000, event_id: trip, warnings: ["'히로시마' 일정에 JPY 환율이 없어 원화 금액은 직접 입력해야 합니다"] });
     });
   });
@@ -490,13 +523,13 @@ describe('원문(사진·쓴 글)이 말한 것이 예전 기록보다 먼저 (I
       const db = tripDb();
       const trip = addCalendarEvent(db, { title: '히로시마', date_from: '2026-12-20', date_to: '2026-12-24', event_type: 'trip' });
       addEventCountry(db, trip, '일본', 'JPY', 9);
-      const s = await one(db, { merchant: '미라이 메디컬센터', detail: '진료예약금', amount: 3000, currency: 'JPY', category: '여행 > 기타', category_new: '여행 > 의료비' });
+      const s = await one(db, { merchant: '미라이 메디컬센터', detail: '진료예약금', amount: 3000, currency: 'JPY', category: '여행 > 기타', category_new: '여행 > 의료비', event_id: trip });
       expect(s).toMatchObject({ event_id: trip, budget_category: '여행', sub_category: '기타' });
       expect(otherAlternatives(s).map(o => [o.kind, o.budget_category, o.sub_category, o.detail])).toEqual([['new', '여행', '의료비', '진료예약금']]);
       expect(applyAlternative(s, otherAlternatives(s)[0])).toMatchObject({ budget_category: '여행', sub_category: '의료비', detail: '진료예약금' });
 
       // 여행 일정의 결제인데 여행 밖에 만들자고 하면 버린다 — 앱이 여행 카테고리에 넣는다
-      const outside = await one(db, { detail: '진료예약금', amount: 3000, currency: 'JPY', category: '여행 > 기타', category_new: '의료 > 예약금' });
+      const outside = await one(db, { detail: '진료예약금', amount: 3000, currency: 'JPY', category: '여행 > 기타', category_new: '의료 > 예약금', event_id: trip });
       expect(outside.alternatives).toEqual([]);
     });
 
@@ -1053,7 +1086,8 @@ describe('말한 일정 (I-067)', () => {
     analyzeWithAI.mockResolvedValue({ entries: [ramen({ event_id: tokyo }), ramen({})], question: '' });
     const [told, guessed] = await parse(db, '도쿄 여행 때 라멘 1000엔, 라멘 1000엔');
     expect([told.event_id, told.amount]).toEqual([tokyo, 9000]);
-    expect([guessed.event_id, guessed.amount]).toEqual([osaka, 10000]); // 말하지 않았으면 예전처럼 가장 최근 여행
+    // 말하지 않았고 날짜(오늘)도 두 여행 기간이 아니면 어느 여행에도 붙이지 않는다 — 가장 최근 여행으로 짐작하지 않는다 (B-105)
+    expect([guessed.event_id, guessed.amount, guessed.foreignAmount]).toEqual([null, null, 1000]);
   });
 
   test('앞 건에서 이은 일정은 근거를 추천으로 보이고, 그사이 지워진 일정은 넣지 않는다', async () => {

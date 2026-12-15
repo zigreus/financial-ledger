@@ -9,7 +9,7 @@
  */
 import { analyzeWithAI, AIError } from './aiClient';
 import {
-  buildDataContext, classify, isTripEvent, normalizeName, paymentMatch, pickPaymentMethod, pickSpokenPayment, resolveAmount, resolveDate,
+  buildDataContext, classify, isTripEvent, noTripWarning, normalizeName, paymentMatch, pickPaymentMethod, pickSpokenPayment, resolveAmount, resolveDate,
   saidInText, suggestionName, CATEGORY_ALT_DESCRIPTION, CATEGORY_ALT_RULE, CATEGORY_NEW_DESCRIPTION, CATEGORY_NEW_RULE,
   DETAIL_SAID_DESCRIPTION, PAYMENT_SAID_DESCRIPTION, PAYMENT_SAID_RULE,
 } from './receiptAssistant';
@@ -393,7 +393,7 @@ function withSpokenKrw(money, krwAmount) {
     todayRate: false,
     rate: money.foreignAmount > 0 ? Math.round((amount / money.foreignAmount) * 100) / 100 : 0,
     // 원화를 직접 입력하라는 안내는 지운다. 여행 일정이 없으면 외화는 기록되지 않는다는 것만 알린다
-    warnings: money.event_id ? [] : [`${money.currency} 여행 일정이 없어 원화 금액만 기록됩니다`],
+    warnings: money.event_id ? [] : [noTripWarning(money.currency)],
   };
 }
 
