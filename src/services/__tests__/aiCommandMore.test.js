@@ -244,7 +244,8 @@ describe('거래 — 일정·할인', () => {
     expect([cake.event_id, cake.discount_amount]).toEqual([ev, 3000]);
     // 그 일정의 거래로 찾기 ("엄마 생신에 얼마 썼어?")
     const q = plan(db, act('tx_query', { target: { event_id: ev } }));
-    expect(q.title).toBe('1건 · 순지출 27,000원');
+    expect(q.title).toBe("오늘까지 · 일정 '엄마 생신' — 1건 · 순지출 27,000원");
+    expect(q.answer).toBe("'엄마 생신' 거래는 1건, 모두 27,000원이에요.");
     undoPlan(db, records);
     expect(M.getTransactions(db).find(t => t.amount === 30000)).toMatchObject({ event_id: null, discount_amount: 0 });
     expect(plan(db, act('tx_update', { target: { amount: 30000 }, changes: { discount: 40000 } })).error).toBe('고칠 수 있는 거래가 없어요');

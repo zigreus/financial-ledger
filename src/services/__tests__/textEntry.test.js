@@ -77,6 +77,16 @@ describe('정리 결과', () => {
     expect(err).toBeInstanceOf(AIError);
     expect(err.kind).toBe(UNCLEAR);
     expect(err.message).toBe('무엇을 얼마에 사셨나요?');
+    expect(err.notExpense).toBe(false);
+  });
+
+  test('AI가 지출이 아니라 질문·부탁으로 본 말은 되묻기에 표시를 붙인다 — AI 입력이 AI 명령으로 다시 읽는다 (I-077)', async () => {
+    analyzeWithAI.mockResolvedValue({ entries: [], question: '', not_expense: true });
+    const err = await parse(makeDb(), '대중교통 탄 횟수 알려 줘').catch(e => e);
+    expect(err.kind).toBe(UNCLEAR);
+    expect(err.notExpense).toBe(true);
+    // 지시문에 지출이 아닌 말을 알리라는 규칙이 있다 — 금액만 빠진 지출은 지출이다
+    expect(buildTextPrompt(makeDb(), '대중교통 탄 횟수 알려 줘')).toMatch(/not_expense=true.*금액을 말하지 않은 지출은 지출이다/);
   });
 
   test('질문도 없으면 기본 되묻기, 아무것도 없는 건만 있어도 되묻기', async () => {

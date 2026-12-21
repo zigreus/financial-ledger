@@ -617,6 +617,9 @@
 .cmd-step-head input { margin-top: 3px; flex-shrink: 0; }
 .cmd-step-title { font-size: calc(14px * var(--fs)); font-weight: 600; color: var(--text); line-height: 1.4; }
 .cmd-step-lines { margin: 4px 0 0; padding-left: 18px; font-size: calc(12px * var(--fs)); color: var(--text-muted); line-height: 1.5; }
+/* 조회의 답 (I-077) — 답하는 말을 크게, 근거(기간·조건·건수)는 작게 */
+.cmd-answer { font-size: calc(16px * var(--fs)); font-weight: 600; color: var(--text); line-height: 1.5; margin-bottom: 4px; word-break: keep-all; }
+.cmd-step-basis { font-size: calc(12px * var(--fs)); color: var(--text-muted); line-height: 1.4; }
 
 /* AI 창 (I-051) */
 /* 스크롤은 창(.modal-content)이 한다 — 여기에 overflow를 두면 금액 칸(AmountInput)이 키보드 위로 올릴 때 스크롤하지 않는 이 칸을 잡는다(B-100) */

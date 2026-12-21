@@ -41,10 +41,11 @@ const mark = (s, kind) => ({ ...s, quickMark: kind, reviewReason: QUICK_REASONS[
  * 자주 넣던 건은 바로 넣고(onAutoAdd(rows, { remaining }) → { undo }) 나머지만 확인받는다.
  * 취소·예약 같은 말이 있으면 바로 넣지 않는다. 바로 넣은 건은 다시 정리하면 체크를 끈 채 보여 주고, 확인 화면에서 되돌릴 수 있다.
  * AI 응답은 오래 걸릴 수 있어 그 사이 바뀐 db·onAutoAdd(App이 다시 받은 DB, 폼에서 고른 '누가')는 ref로 최신 것을 쓴다.
+ * onNotEntry(text)가 있으면 처음 정리에서 AI가 지출이 아니라 질문·부탁이라고 본 글(not_expense)을 되묻지 않고 넘긴다 — AI 입력이 AI 명령으로 다시 읽는다(I-077).
  */
 export default function TextPanel({
   db, title = '말로 입력', initialText = '', autoRun = false, onAutoAdd, onAnalyze, checkExisting = false,
-  onApply, onBulkAdd, onClose, onSetup,
+  onApply, onBulkAdd, onClose, onSetup, onNotEntry,
 }) {
   const [phase, setPhase] = useState(autoRun && initialText ? 'analyzing' : 'compose'); // compose | analyzing | review | ask | error
   const [text, setText] = useState(initialText);
@@ -56,6 +57,8 @@ export default function TextPanel({
   onAutoAddRef.current = onAutoAdd;
   const onAnalyzeRef = useRef(onAnalyze);
   onAnalyzeRef.current = onAnalyze;
+  const onNotEntryRef = useRef(onNotEntry);
+  onNotEntryRef.current = onNotEntry;
   const [followUps, setFollowUps] = useState([]); // 덧붙인 말 [{ asked, said }]
   const [addition, setAddition] = useState('');   // 덧붙여 말하는 중인 글
   const [boxOpen, setBoxOpen] = useState(false);  // 빠진 정보가 없어도 덧붙이기 상자를 열었는지
@@ -231,6 +234,12 @@ export default function TextPanel({
       if (controller.signal.aborted) return;
       if (e.name === 'AbortError') { setPhase(back); return; }
       const message = e.message || '분석에 실패했습니다';
+      if (e.kind === UNCLEAR && e.notExpense && back === 'compose' && !rounds.length && onNotEntryRef.current) {
+        // AI가 지출이 아니라 질문·부탁으로 본 말 — 되묻지 않고 AI 명령으로 한 번 더 읽는다 (I-077).
+        // 금액을 말하지 않은 지출("점심 김밥")은 여기로 오지 않고 되묻는다(덧붙여 말하기 상자로 금액만 더하게)
+        onNotEntryRef.current(text);
+        return;
+      }
       if (e.kind === UNCLEAR && back !== 'review') {
         // 결제 건을 못 찾음 — 실패가 아니라 되묻기. 덧붙인 말을 대화에 남기고 다음 말을 기다린다
         setFollowUps(rounds);

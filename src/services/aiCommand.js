@@ -14,6 +14,9 @@
  * 바로 하기와 확인받기: 조회·화면 이동·화면 설정·선택 기능·목표·예산·목록 추가·일정 만들기처럼 되돌리기 쉬운 것만 있으면 바로 하고
  * (알림의 '되돌리기'), 거래·정기지출을 고치거나 지우는 것은 맞는 거래를 보여 주고 한 번 누르면 한다 (AGENTS §2.3).
  * 새 거래만 말했으면 이 모듈은 아무것도 하지 않고 기존 말로 입력(textEntry·quickEntry)에 넘긴다.
+ *
+ * 묻는 말(I-077): "대중교통 몇 번 탔어?"는 tx_query로 읽고, AI가 자리표시({count} 등)로 쓴 답 문장을 이 기기의 거래로 채워 보인다.
+ * AI는 거래 내역을 모르므로 숫자를 직접 쓴 답은 받지 않는다(fillQueryAnswer) — 그때는 앱이 만든 문장으로 답한다.
  */
 import { analyzeWithAI, AIError } from './aiClient';
 import {
@@ -43,7 +46,7 @@ import {
   getHideOnOpen, setHideOnOpen,
 } from './displayPrefs';
 import { getDeviceMember, setDeviceMember } from './deviceMember';
-import { isValidDateStr, todayStr, currentYearMonth } from './dateUtils';
+import { isValidDateStr, todayStr, currentYearMonth, addMonths, ymd } from './dateUtils';
 import { s, n, fail, won, onOff, resolveCategoryPath, pathText } from './aiCommandShared';
 import { CALENDAR_ACTIONS, calendarPromptLines, sameEvent } from './aiCommandCalendar';
 import { LIST_ACTIONS, listPromptLines } from './aiCommandLists';
@@ -62,7 +65,10 @@ const TRANSIT_CARD = '교통\\s*카드|IC\\s*카드|ICOCA|icoca|Suica|SUICA|suic
 const COMMAND_RE = new RegExp([
   '지워|지우|지운|삭제|없애|빼\\s*줘|수정|고쳐|고치|바꿔|바꾸|변경|옮겨',
   '정기\\s*지출|정기\\s*결제|구독|자동\\s*이체|설정|켜\\s*(줘|기|주)|꺼\\s*(줘|주)|끄기|끄고|목표|예산',
-  '얼마나|얼마\\s*(썼|나왔|였|야|지|들었|냈)|합계|몇\\s*건|보여\\s*줘|찾아',
+  // 묻는 말(I-077) — "대중교통 몇 번 탔어?", "스타벅스 마지막으로 언제 갔어", "제일 비싼 거 뭐야". 거래를 말할 때 흔한 '얼마 전'·'며칠 전'·'언제나'는 뺀다.
+  // '몇 개'처럼 거래에도 쓰는 말이 명령 쪽으로 가도 AI가 새 거래로 돌려주어 말로 입력으로 넘어간다(AI를 한 번 더 부른다)
+  '얼마(?!\\s*(전|후|뒤|만에|동안))|합계|평균|몇\\s*(건|번|회|개|곳|군데|차례)|(며칠|몇\\s*일)(?!\\s*(전|후|뒤|만에|동안|째))|언제(?!\\s*(나|든))',
+  '(가장|제일)\\s*(많이|자주|비싼|큰|적게|싼)|보여\\s*줘|찾아|[?？]',
   '카테고리|결제\\s*수단|구성원|테마|다크|어둡게|밝게|글씨|화면|열어\\s*줘|가\\s*줘',
   '일정|캘린더|달력|환율',
   // 여행 현금·교통카드(I-076) — "엔화 3만엔 환전 27만원", "ICOCA 2000엔 충전", "현금 인출 2만엔".
@@ -109,6 +115,20 @@ export const SCREENS = [
 
 const str = d => ({ type: 'string', description: d });
 const num = d => ({ type: 'number', description: d });
+
+// 조회의 답에 쓰는 자리표시 (I-077) — 이름: AI에게 보이는 뜻. 값은 queryValues가 이 기기의 거래로 채운다
+const ANSWER_FIELDS = {
+  count: '건수(숫자만, 예: 7)',
+  total: '순지출 합계(원까지)',
+  avg: '한 건 평균(원까지)',
+  max: '가장 큰 한 건(이름과 금액)',
+  first: '처음 날짜(○월 ○일)',
+  last: '가장 최근 날짜(○월 ○일)',
+  days: '거래가 있는 날 수(숫자만)',
+  top_category: '가장 많이 쓴 카테고리(이름과 금액)',
+  top_place: '가장 자주 적은 곳(이름과 횟수)',
+};
+const ANSWER_HELP = Object.entries(ANSWER_FIELDS).map(([k, v]) => `{${k}} ${v}`).join(', ');
 
 const ENTRY_SCHEMA = {
   type: 'object',
@@ -196,6 +216,8 @@ const SCHEMA = {
             },
             required: ['key', 'value', 'month', 'name', 'parent'],
           },
+          // 조회의 답(I-077) — AI는 거래 내역을 모르므로 숫자 자리는 앱이 이 기기에서 채운다. 필수로 두지 않아 다른 할 일의 답이 길어지지 않게
+          answer: str(`tx_query일 때만: 질문에 답하는 자연스러운 한두 문장(존댓말). 숫자·금액·날짜는 직접 쓰지 말고 자리표시로 — ${ANSWER_HELP}. 다른 할 일이면 빈 문자열`),
         },
         required: ['type', 'summary', 'target', 'changes', 'setting'],
       },
@@ -251,7 +273,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '[할 일 종류]',
     '- tx_update: 거래 고치기 (target으로 찾고 changes에 바꿀 값 — 일정에 넣거나 빼기는 changes.event_id, 할인은 changes.discount)',
     '- tx_delete: 거래 지우기 (target으로 찾는다)',
-    '- tx_query: 거래 찾아보기·합계 묻기 ("이번 달 외식 얼마 썼어?") — target에 조건',
+    '- tx_query: 거래 찾아보기·묻기 ("이번 달 외식 얼마 썼어?", "대중교통 몇 번 탔어?", "스타벅스 마지막으로 언제 갔어?", "이번 달 제일 큰 지출 뭐야?") — target에 조건, answer에 자리표시로 쓴 답',
     '- recurring_add: 정기지출 새로 만들기 (changes에 detail·amount·category·payment_method·day_of_month·month_of_year)',
     '- recurring_update / recurring_delete: 정기지출 고치기·지우기 (target.recurring_id는 정기지출 목록의 번호)',
     '- goal: 월 목표금액 (changes.amount, setting.month — 비우면 늘 쓰는 목표, 없애려면 setting.value "해제")',
@@ -276,6 +298,8 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- 날짜는 오늘 기준으로 계산한다: 어제, 지난주 금요일, 이번 달(1일~오늘), 지난달(그 달 1일~말일).',
     '- 일정 날짜도 오늘 기준으로 계산한다: 다음 주 토요일, 12월 24일부터 27일까지, "20일부터 2박 3일"(끝나는 날 22일). 해를 말하지 않은 날짜는 오늘 이후 가장 가까운 그 날짜. 날짜를 말하지 않았으면 비운다(날짜 미정 일정).',
     '- "방금 넣은 것"은 which=last_added, "가장 최근 스타벅스"는 which=latest, 여러 건이면 all.',
+    '- 가계부 기록에 대한 질문(얼마·몇 번·언제·며칠·평균·가장)은 tx_query로 답한다. 횟수는 가계부에 적힌 거래 건수로 센다. 얼마·몇 번처럼 모으는 질문에 기간이 없으면 이번 달, "마지막으로 언제"처럼 찾는 질문은 기간 없이.',
+    '- tx_query의 answer는 사람에게 말하듯 자연스럽게, 질문에 바로 답하는 말로 쓴다. 거래 내역은 앱만 알므로 숫자·금액·날짜는 자리표시로만 쓴다 (예: "이번 달 대중교통은 {count}번 탔어요. 모두 {total} 썼어요.", "스타벅스는 {last}에 마지막으로 갔어요."). 자리표시에 없는 수(다른 기간과 견주기, 몇 배, 하루 평균)는 말하지 않는다.',
     '- 금액: 9천원=9000, 1만2천원=12000, 50만원=500000.',
     '- 무엇을 할지 정할 수 없으면 actions·entries를 비우고 reply에 되묻는다. 글로만 답하지 말고 정해진 형식으로 답한다.',
     '',
@@ -556,22 +580,165 @@ function planTxDelete(db, a, step) {
   };
 }
 
-function planTxQuery(db, a, step) {
-  const found = findTargetTransactions(db, a.target);
+// ── 조회의 답 (I-077) ─────────────────────────────────────────────
+// AI는 거래 내역을 모른다 — 답 문장은 자리표시({count} 등)로만 받아 이 기기에서 채운다.
+// 자리표시가 없거나, 모르는 자리표시·말하지 않은 숫자가 있으면(AI가 지어낸 값일 수 있다) 앱이 만든 문장으로 답한다
+
+const ANSWER_MAX = 200;
+const PLACEHOLDER_RE = /\{([a-z_]+)\}/g;
+const netOf = t => Number(t.amount) - Number(t.discount_amount || 0);
+const txName = t => t.detail || t.sub_category || t.budget_category;
+
+/** '2026-12-03' → '12월 3일' (해가 다르면 '2025년 12월 3일') */
+function dateWords(date, today) {
+  const md = `${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
+  return date.slice(0, 4) === today.slice(0, 4) ? md : `${date.slice(0, 4)}년 ${md}`;
+}
+
+/** 그 달의 말일 'YYYY-MM-DD' */
+const monthEnd = (ym) => {
+  const [y, m] = ym.split('-').map(Number);
+  return ymd(y, m, new Date(y, m, 0).getDate());
+};
+
+/** 찾은 기간을 말로 — 이번 달·지난달·11월·12월 3일·12월 1일~12월 10일·12월 21일까지, 기간이 없으면 오늘까지(capped)·전체 기간 */
+function periodWords(from, to, today, capped) {
+  if (!from && !to) return capped ? '오늘까지' : '전체 기간';
+  if (!from) return `${dateWords(to, today)}까지`;
+  if (from === to) return from === today ? '오늘' : dateWords(from, today);
+  const ym = from.slice(0, 7);
+  if (from && to && from.endsWith('-01') && to.slice(0, 7) === ym && (to === monthEnd(ym) || to === today)) {
+    if (ym === today.slice(0, 7)) return '이번 달';
+    if (ym === addMonths(today.slice(0, 7), -1)) return '지난달';
+    return ym.slice(0, 4) === today.slice(0, 4) ? `${Number(ym.slice(5))}월` : `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
+  }
+  return `${from ? dateWords(from, today) : ''}~${to ? dateWords(to, today) : ''}`;
+}
+
+/**
+ * 무엇을 찾았는지 → { basis: '이번 달 · 차량교통비 > 대중교통'(답의 근거로 함께 보인다), words: '이번 달 대중교통'(문장에 넣는 말) }
+ */
+function queryScope(db, target = {}, today, capped) {
+  const from = s(target.date_from);
+  const to = s(target.date_to) || from;
+  const basis = [periodWords(from, to, today, capped)];
+  const words = [...basis];
+  const add = (b, w = b) => { basis.push(b); words.push(w); };
+  const eventId = Math.round(n(target.event_id));
+  const ev = eventId > 0 ? getCalendarEvents(db, { includeHidden: true }).find(x => x.id === eventId) : null;
+  if (ev) add(`일정 '${ev.title}'`, `'${ev.title}'`);
+  const cat = s(target.category);
+  const sub = s(target.sub_category);
+  if (cat || sub) add(cat && sub ? pathText(cat, sub) : cat || sub, sub || cat);
+  if (s(target.keyword)) add(`'${s(target.keyword)}'`);
+  if (s(target.payment_method)) add(s(target.payment_method));
+  if (s(target.member)) add(s(target.member));
+  // 문장에서는 앞에 — "가장 최근 대중교통 거래는…"
+  const pick = { latest: ['가장 최근 것', '가장 최근'], last_added: ['방금 넣은 것', '방금 넣은'] }[s(target.which)];
+  if (pick) { basis.push(pick[0]); words.splice(1, 0, pick[1]); }
+  // 문장에서는 다른 조건이 있으면 '오늘까지'·'전체 기간'을 빼고 말한다 — "'스타벅스' 거래는 12건…"
+  if (words.length > 1 && !from && !to) words.shift();
+  return { basis: basis.join(' · '), words: words.join(' ') };
+}
+
+/** 많은 순 첫째 — [키, 값] (같으면 먼저 나온 것 — 거래는 최신순이다) */
+function topBy(rows, keyOf, valueOf) {
+  const m = new Map();
+  rows.forEach(t => m.set(keyOf(t), (m.get(keyOf(t)) || 0) + valueOf(t)));
+  return [...m.entries()].reduce((a, b) => (b[1] > a[1] ? b : a));
+}
+
+/** 자리표시에 채울 값 — 거래가 없으면 건수·합계·날 수만(평균·최근 날짜 같은 것은 없다) */
+function queryValues(rows, today) {
+  const net = rows.reduce((sum, t) => sum + netOf(t), 0);
+  const values = { count: String(rows.length), total: won(net), days: String(new Set(rows.map(t => t.date)).size) };
+  if (!rows.length) return values;
+  const biggest = rows.reduce((a, b) => (netOf(b) > netOf(a) ? b : a));
+  const dates = rows.map(t => t.date).sort();
+  // 가장 최근 = 오늘까지 중 — 미리 등록된 다음 달 정기지출을 '마지막으로 간 날'로 말하지 않게
+  const past = dates.filter(d => d <= today);
+  const [topCat, topCatSum] = topBy(rows, t => t.budget_category, netOf);
+  const [topPlace, topPlaceCount] = topBy(rows, txName, () => 1);
+  return {
+    ...values,
+    avg: won(net / rows.length),
+    max: `${txName(biggest)} ${won(netOf(biggest))}`,
+    first: dateWords(dates[0], today),
+    last: dateWords(past.length ? past[past.length - 1] : dates[dates.length - 1], today),
+    top_category: `${topCat} ${won(topCatSum)}`,
+    top_place: `${topPlace}(${topPlaceCount}번)`,
+  };
+}
+
+/** 숫자와 바로 뒤의 단위 한 글자 — '10,500원' → '10500원', '03월' → '3월', '7 일' → '7일' */
+const numberTokens = text => [...String(text || '').replace(/(\d),(?=\d)/g, '$1').matchAll(/(\d+)\s*([가-힣a-zA-Z]?)/g)]
+  .map(m => `${m[1].replace(/^0+(?=\d)/, '')}${m[2]}`);
+
+/** 날짜 'YYYY-MM-DD' → 말할 수 있는 숫자 ['2026년', '11월', '3일'] */
+const dateTokens = (d) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s(d));
+  return m ? [`${m[1]}년`, `${Number(m[2])}월`, `${Number(m[3])}일`] : [];
+};
+
+// 앱이 채우지 않는 수를 말로 쓴 답 — 수 낱말("두 번 더", "만 원 정도"), 하루 평균, 다른 기간과 견주기("지난달보다", "늘었어요").
+// 거래 내역을 모르는 AI가 쓴 것이라 맞는지 알 수 없다
+const UNCHECKABLE_RE = new RegExp([
+  '(^|[^가-힣])(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|서른|마흔|쉰|백|천|만|억)\\s*(번|회|건|개|원|배|곳|군데|차례|명|달|주|해|날|시간)',
+  '하루|이틀|사흘|나흘|절반|보다|늘었|줄었|많아졌|적어졌|증가|감소',
+].join('|'));
+
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * AI가 쓴 답(자리표시) → 채운 문장, 쓸 수 없으면 ''.
+ * AI가 직접 쓴 숫자는 사용자가 말한 글이나 찾은 조건(기간의 년·월·일, 이름)에 같은 단위로 있는 것만 받고,
+ * 수 낱말·견주는 말은 받지 않는다 — 지어낸 수가 답에 섞이지 않게
+ */
+export function fillQueryAnswer(template, values, { text = '', target = {} } = {}) {
+  const t = s(template).slice(0, ANSWER_MAX);
+  if (!t) return '';
+  const used = [...t.matchAll(PLACEHOLDER_RE)].map(m => m[1]);
+  if (!used.length || used.some(k => !hasOwn(values, k))) return '';
+  const rest = t.replace(PLACEHOLDER_RE, ' ');
+  if (/[{}]/.test(rest) || UNCHECKABLE_RE.test(rest)) return '';
+  const allowed = new Set([
+    ...numberTokens([text, target.keyword, target.category, target.sub_category, target.payment_method, target.member].join(' ')),
+    ...dateTokens(target.date_from), ...dateTokens(target.date_to),
+  ]);
+  if (numberTokens(rest).some(x => !allowed.has(x))) return '';
+  return t.replace(PLACEHOLDER_RE, (_, k) => values[k]);
+}
+
+// 한 건만 고른 조회(가장 최근·방금 넣은 것)에 쓸 수 있는 자리표시 — 건수·평균 같은 것은 늘 '1'이라 답이 틀리게 들린다
+const SINGLE_FIELDS = ['total', 'max', 'last'];
+
+function planTxQuery(db, a, step, today = todayStr(), ctx = {}) {
+  const target = a.target || {};
+  const found = findTargetTransactions(db, target, today);
   if (found.error) return fail(step, found.error);
-  const rows = found.rows;
-  const net = rows.reduce((sum, t) => sum + Number(t.amount) - Number(t.discount_amount || 0), 0);
-  const byCat = new Map();
-  rows.forEach(t => byCat.set(t.budget_category, (byCat.get(t.budget_category) || 0) + Number(t.amount) - Number(t.discount_amount || 0)));
-  const top = [...byCat.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3);
+  const single = ['latest', 'last_added'].includes(s(target.which));
+  // 기간을 말하지 않은 질문은 오늘까지 — 미리 등록된 앞날짜 정기지출을 '몇 번 냈어'에 세지 않게
+  const capped = !single && !s(target.date_from) && !s(target.date_to);
+  const rows = capped ? found.rows.filter(t => t.date <= today) : found.rows;
+  const all = queryValues(rows, today);
+  const values = single ? Object.fromEntries(SINGLE_FIELDS.filter(k => hasOwn(all, k)).map(k => [k, all[k]])) : all;
+  const scope = queryScope(db, target, today, capped);
+  const top = [...rows.reduce((m, t) => m.set(t.budget_category, (m.get(t.budget_category) || 0) + netOf(t)), new Map()).entries()]
+    .sort((x, y) => y[1] - x[1]).slice(0, 3);
+  let fallback = `${scope.words} 거래는 없어요.`;
+  if (rows.length && single) fallback = `${scope.words} 거래는 ${dateWords(rows[0].date, today)} ${txName(rows[0])} ${won(netOf(rows[0]))}이에요.`;
+  else if (rows.length) fallback = `${scope.words} 거래는 ${all.count}건, 모두 ${all.total}이에요.`;
+  const answer = fillQueryAnswer(a.answer, values, { text: ctx.text, target }) || fallback;
   return {
     ...step,
-    title: rows.length ? `${rows.length}건 · 순지출 ${won(net)}` : '맞는 거래가 없어요',
+    answer,
+    // 답의 근거 — 무엇을 찾아 몇 건을 셌는지 (AI가 고른 조건이 맞는지 사용자가 볼 수 있게)
+    title: rows.length ? `${scope.basis} — ${all.count}건 · 순지출 ${all.total}` : `${scope.basis} — 맞는 거래가 없어요`,
     lines: [
       ...(top.length > 1 ? [`카테고리별: ${top.map(([c, v]) => `${c} ${won(v)}`).join(', ')}`] : []),
       ...listLines(rows),
     ],
-    data: { count: rows.length, net },
+    data: { count: rows.length, net: rows.reduce((sum, t) => sum + netOf(t), 0) },
   };
 }
 
@@ -792,14 +959,17 @@ const PLANNERS = {
   ...Object.fromEntries(Object.entries(MORE_ACTIONS).map(([k, h]) => [k, h.plan])),
 };
 
-/** AI의 할 일 하나 → 단계 { kind, title, summary, lines, warnings, ok, error, auto, data } */
-export function planAction(db, a, today = todayStr()) {
+/**
+ * AI의 할 일 하나 → 단계 { kind, title, summary, lines, warnings, ok, error, auto, data } (조회는 answer — 질문에 답하는 문장도).
+ * ctx.text: 사용자가 말한 글 — 조회의 답에 AI가 쓴 숫자가 말한 것인지 볼 때 쓴다
+ */
+export function planAction(db, a, today = todayStr(), ctx = {}) {
   const kind = ACTION_TYPES.includes(s(a?.type)) ? s(a.type) : 'unsupported';
   const summary = s(a?.summary).slice(0, 200);
   const base = { kind, summary, title: summary || '할 일', lines: [], warnings: [], ok: true, error: '', auto: AUTO_KINDS.has(kind), data: null };
   if (kind === 'unsupported') return fail({ ...base, title: summary || '할 수 없는 요청' }, '아직 말로는 할 수 없어요 — 해당 화면에서 직접 해 주세요');
   try {
-    return PLANNERS[kind](db, a || {}, base, today);
+    return PLANNERS[kind](db, a || {}, base, today, ctx);
   } catch (e) {
     return fail(base, e.message || '처리하지 못했어요');
   }
@@ -827,7 +997,7 @@ export function buildPlan(db, parsed, today = todayStr()) {
   const actions = parsed?.actions || [];
   const entries = parsed?.entries || [];
   if (!actions.length && entries.length) return { steps: [], reply: '', addOnly: true, auto: false };
-  const steps = actions.map(a => planAction(db, a, today));
+  const steps = actions.map(a => planAction(db, a, today, { text: typeof parsed?.text === 'string' ? parsed.text : '' }));
   // 한 문장에서 만든 이름을 바로 쓰는 단계는 만든 뒤에야 검증할 수 있다 — 막힌 이유에 그렇게 알린다
   const newNames = steps.filter(st => st.ok && st.kind.startsWith('add_')).map(st => st.data.name);
   // 같은 문장에서 같은 일정을 두 번 만들지 않는다 (AI가 한 일정을 두 할 일로 돌려준 때)

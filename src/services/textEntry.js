@@ -48,6 +48,11 @@ const SCHEMA = {
       type: 'string',
       description: '결제 건을 하나도 정리할 수 없을 때 무엇이 부족한지 되묻는 한 문장, 정리했으면 빈 문자열',
     },
+    // 지출이 아닌 말(I-077) — AI 입력이 AI 명령으로 다시 읽는다. 필수로 두지 않는다(빠지면 지금처럼 되묻기)
+    not_expense: {
+      type: 'boolean',
+      description: '지출을 말한 것이 아니라 가계부 기록을 묻거나(얼마·몇 번·언제) 고치고 바꿔 달라고 부탁한 말이면 true, 지출을 말했으면(금액을 몰라도) false',
+    },
   },
   required: ['entries', 'question'],
 };
@@ -172,6 +177,7 @@ export function buildTextPrompt(db, text, today = todayStr(), followUps = [], ev
       ? '- 사용자가 일정 목록의 일정을 말했으면(일정 이름, 또는 "여행 가서"·"결혼식 때"처럼 그 일정임을 알 수 있는 말) 그 일정에서 쓴 건의 event_id에 번호를 넣는다. 말하지 않았으면 0 — 날짜가 일정 기간에 든다는 것만으로는 넣지 않는다.'
       : '- event_id는 0으로 둔다.',
     '- 결제 건을 하나도 정리할 수 없을 때만 entries를 비우고, question에 무엇이 부족한지 한 문장으로 되묻는다.',
+    '- 지출이 아니라 가계부 기록을 묻거나("대중교통 몇 번 탔어") 다른 일을 부탁하는 말이면 entries를 비우고 not_expense=true로 둔다. 금액을 말하지 않은 지출은 지출이다(not_expense=false).',
     '- 되물을 때도 글로만 답하지 말고 정해진 형식(entries·question)으로 답한다.',
   );
   if (turns.length) {
@@ -236,7 +242,8 @@ export async function parseTextEntry({ db, ai, text, followUps = [], signal, onP
     .filter(e => e && typeof e === 'object' && !isEmptyEntry(e));
   if (!entries.length) {
     const question = typeof raw?.question === 'string' ? raw.question.trim() : '';
-    throw new AIError(question || DEFAULT_QUESTION, UNCLEAR);
+    // notExpense: AI가 지출이 아니라 질문·부탁으로 본 말 — AI 입력은 되묻지 않고 AI 명령으로 다시 읽는다 (I-077)
+    throw new AIError(question || DEFAULT_QUESTION, UNCLEAR, { notExpense: raw?.not_expense === true });
   }
   const spokenText = spokenTextOf(trimmed, followUps);
   const list = entries.slice(0, 20);

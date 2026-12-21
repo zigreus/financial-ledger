@@ -141,6 +141,8 @@ export default function CommandPanel({ db, text, onRun, onAddOnly, onBack, onClo
           const selectable = !done && isRunnable(st);
           return (
             <li key={i} className={`cmd-step${st.ok ? '' : ' cmd-step--blocked'}`}>
+              {/* 조회는 질문에 답하는 말을 먼저, 무엇을 몇 건 셌는지(근거)는 그 아래 작게 (I-077) */}
+              {st.answer && <div className="cmd-answer">{st.answer}</div>}
               <label className="cmd-step-head">
                 {selectable && (
                   <input
@@ -149,7 +151,7 @@ export default function CommandPanel({ db, text, onRun, onAddOnly, onBack, onClo
                     onChange={e => setChecked(c => c.map((v, k) => (k === i ? e.target.checked : v)))}
                   />
                 )}
-                <span className="cmd-step-title">{st.title}</span>
+                <span className={st.answer ? 'cmd-step-basis' : 'cmd-step-title'}>{st.title}</span>
               </label>
               {st.lines.length > 0 && (
                 <ul className="cmd-step-lines">

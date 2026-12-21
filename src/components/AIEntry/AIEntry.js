@@ -55,6 +55,8 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
   const [textInit, setTextInit] = useState('');     // 말로 입력으로 넘긴 글 — 그 화면이 열리자마자 정리한다
   const [textKey, setTextKey] = useState(0);        // 새 글을 넘길 때마다 말로 입력 화면을 새로 연다
   const [textAuto, setTextAuto] = useState(true);   // 말로 입력이 늘 넣던 건을 바로 넣어도 되는지(카드 문자처럼 보인 글은 아님)
+  // 말로 입력이 거래를 못 찾으면 AI 명령으로 한 번 더 읽을지(I-077) — 명령에서 넘어온 글은 이미 읽었으니 다시 보내지 않는다(오가며 맴돌지 않게)
+  const [textToCommand, setTextToCommand] = useState(false);
   // 앱이 닫히기 전에 정리하던 글(I-023) — 막대에서 이어서 하거나 버린다. 이어서 정리할 때는 바로 넣지 않고,
   // 그때 이미 넣은 거래가 있을 수 있어 같은 날 같은 금액 거래는 체크 없이 보인다
   const [draft, setDraft] = useState(() => loadAIDraft());
@@ -314,21 +316,29 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
       // 카드 문자처럼 보였지만 읽을 결제가 없다 — 말로 입력으로 넘겨 AI가 읽게 한다(바로 넣지 않고 확인받는다)
     }
     // 거래 추가가 아닌 일을 시키는 말이면 AI 명령으로 (I-051) — 새 거래만 있었으면 명령 화면이 말로 입력으로 넘긴다
-    if (onCommand && !cardLike && !resuming && looksLikeCommand(text)) {
-      setCmdText(text);
-      setCmdKey(k => k + 1);
-      if (!activeAI()) { needSetup('command'); return; }
-      setMode('command');
+    const commandable = !!onCommand && !cardLike && !resuming;
+    if (commandable && looksLikeCommand(text)) {
+      startCommand(text);
       return;
     }
-    startText(text, { auto: !cardLike && !resuming, fromSaved: resuming });
+    // 명령으로 보이지 않았어도 AI가 지출이 아니라 질문·부탁으로 본 말이면 말로 입력이 AI 명령으로 넘긴다 (I-077)
+    startText(text, { auto: !cardLike && !resuming, fromSaved: resuming, toCommand: commandable });
   };
 
-  /** 말로 입력으로 정리한다 — auto: 늘 넣던 건은 바로 넣어도 되는지 */
-  const startText = (text, { auto, fromSaved }) => {
+  /** AI 명령으로 읽는다 (I-051) */
+  const startCommand = (text) => {
+    setCmdText(text);
+    setCmdKey(k => k + 1);
+    if (!activeAI()) { needSetup('command'); return; }
+    setMode('command');
+  };
+
+  /** 말로 입력으로 정리한다 — auto: 늘 넣던 건은 바로 넣어도 되는지, toCommand: 거래를 못 찾으면 AI 명령으로 넘길지 */
+  const startText = (text, { auto, fromSaved, toCommand = false }) => {
     setTextInit(text);
     setTextAuto(auto);
     setFromDraft(fromSaved);
+    setTextToCommand(toCommand);
     setTextKey(k => k + 1);
     if (!activeAI()) { needSetup('quick-text'); return; }
     openText();
@@ -394,7 +404,7 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
         <div className="tp-hint">
           말하듯 적거나 카드 문자를 붙여넣거나 영수증·카드 이용내역 사진을 올리세요(여러 장도 한 번에 돼요). 늘 넣던 가게는 바로 추가하고, 처음 보는 건 확인을 받아요.
           {' 사진에 없는 것(나눠 냈는지 등)은 먼저 적고 사진을 올리면 함께 읽어요.'}
-          {onCommand && ' 거래 고치기·지우기, 정기지출·예산·카테고리·결제수단·일정·계좌·즐겨찾기·할인·설정 바꾸기, "얼마 썼어?" 같은 질문도 말하면 알아서 해요.'}
+          {onCommand && ' 거래 고치기·지우기, 정기지출·예산·카테고리·결제수단·일정·계좌·즐겨찾기·할인·설정 바꾸기, "얼마 썼어?"·"몇 번 갔어?" 같은 질문도 말하면 알아서 해요.'}
           카드 문자는 AI 키 없이도 읽어요.
         </div>
         {restored && quickText.trim() === restored.trim() && (
@@ -526,6 +536,8 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
         }}
         onClose={closePanel}
         onSetup={() => needSetup('text')}
+        // 말로 입력이 기기에 적어 둔 글은 지운다 — AI 명령은 이어서 정리할 글을 남기지 않는다(실행하고 창이 닫혀도 막대에 남지 않게)
+        onNotEntry={textToCommand ? (t) => { setTextAlive(false); finishDraft(); startCommand(t); } : undefined}
       />
     </div>
   );

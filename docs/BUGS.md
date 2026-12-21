@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-106, I-077
+다음 번호: B-106, I-078
 
 ## 요약표
 
@@ -197,6 +197,7 @@
 | I-074 | ✅ | - | AI | GPT·Grok·DeepSeek·OpenRouter도 쓰고, 고른 AI가 안 될 때 예비 AI로 한 번 더 |
 | I-075 | ✅ | - | AI | AI 키 넣기가 어려움 — 키 페이지를 찾아가 복사해 와 붙여넣고 연결 확인·저장까지 직접 해야 함 |
 | I-076 | ✅ | - | 여행 현금 | 여행 지갑이 뽑은 현금만 세어 교통카드(ICOCA 등)에 충전한 돈과 그 잔액을 관리할 수 없음 |
+| I-077 | ✅ | - | AI 명령 | "대중교통 몇 번 탔어?"에 답하지 못하고, 조회 결과도 '3건 · 순지출 4,400원'처럼 기계적으로만 보임 |
 
 
 ## 상세
@@ -1774,3 +1775,12 @@
 - 원인: 현금 흐름(event_cash_flows)에 어느 지갑인지가 없어 지갑이 통화마다 '현금' 하나뿐이었고, 지갑에서 쓴 돈도 결제수단 '현금' 거래만 셌다.
 - 해결: 흐름에 지갑(wallet — 빈 값은 현금, 그 밖은 충전 카드의 결제수단 이름)을 두어 (지갑, 통화)마다 잔액을 세고, 그 결제수단으로 낸 여행 거래가 카드 잔액을 줄이게 했다. 현금 관리 › 환전·충전에 '교통카드 충전'(카드 고르기·새 카드는 결제수단으로 함께 만듦, 이 여행의 현금에서 옮기면 현금이 줄고 원가 환율도 넘겨받음(transfer_out ↔ transfer_in, 일정 환율에는 세지 않음), 그 밖의 돈이면 낸 원화(모르면 비움·일정 환율로 셈)와 출금 계좌), 실물 정산·종료 처리를 지갑별로(카드는 '현금으로 돌려받기'·환불 후 입금·다음 여행으로 카드째 이월·비우기), 내역에 지갑별 누적 잔액을 두고, 거래 입력의 남은 현금 표시·캘린더 줄에 카드 잔액을 함께 보인다(고른 결제수단의 지갑만 이번 거래를 뺌). 충전 기록이 있는 결제수단은 지울 수 없다. AI 명령으로 환전·출금 기록(trip_cash_add)과 교통카드 충전(trip_card_charge — 지금 여행 중이면 일정을 말하지 않아도 됨, 기록된 현금이 없으면 카드 잔액만 적는다고 알림, 되돌리면 새로 만든 결제수단도 안 쓰면 지움)을 할 수 있게 했다('충전'은 '전기차 충전' 같은 거래와 헷갈리지 않게 교통카드 이름·외화 금액과 함께일 때만 명령으로 읽음). 카드 결제로 충전한 금액은 카드 대조에서 가계부에 없는 결제로 보일 수 있다.
 - 파일: src/services/db/tripCash.js(moveWalletMoney·chargeCardWallet·지갑별 reconcile/close), src/services/db/schema.js(event_cash_flows.wallet, 버전 10), src/services/db/masterData.js(getPaymentMethodUsage cashWallets), src/services/db/listUndo.js, src/components/TripCash/TripCashModal.js·.css(CardChargeForm), src/components/TransactionForm/TripAmountSection.js, src/components/CalendarView/CalendarView.js, src/components/SettingsView/settingsUtils.js, src/services/aiCommandTripCash.js(새), src/services/aiCommand.js(COMMAND_RE·foreign_amount·[규칙]), public/privacy.html(AI 명령), AGENTS.md, 테스트(tripCash(새)·TripCashModal(새)·walletBadge(새)·aiCommandTripCash(새))
+
+### I-077 "대중교통 몇 번 탔어?"에 답하지 못하고, 조회 결과도 '3건 · 순지출 4,400원'처럼 기계적으로만 보임
+- 상태: ✅ 해결 (2026-12-21)
+- 심각도: -
+- 영역: AI 명령
+- 문제: AI 창에 "이번달 대중교통 몇번탔어?"라고 물으면 "지출 내역을 정리해 드리는 기능이라 알려드리기 어려워요"라고만 했고, 답할 수 있는 질문도 '2건 · 순지출 13,500원' 한 줄이라 AI답지 않았다(사용자 지적).
+- 원인: 명령으로 볼 말에 '몇 번·언제·며칠·평균'과 물음표가 없어 질문이 말로 입력(거래 기록용 AI)으로 갔고, 그 AI가 거래를 못 찾으면 되묻기만 했으며, 조회는 앱이 정한 틀의 숫자만 보였다.
+- 해결: 묻는 말(몇 번/회/건·며칠·언제·얼마·평균·가장/제일·물음표 — 얼마 전·며칠 전·언제나는 빼고)을 명령으로 읽고, 말로 입력의 AI가 지출이 아니라 질문·부탁이라고 표시한 글(not_expense, 금액만 빠진 지출은 아님)은 되묻기 전에 AI 명령으로 한 번 더 읽는다(명령에서 넘어온 글은 다시 보내지 않아 맴돌지 않음). 조회(tx_query)는 AI가 질문에 답하는 문장을 자리표시({count}·{total}·{avg}·{max}·{first}·{last}·{days}·{top_category}·{top_place})로 돌려주면 이 기기의 거래로 채워 크게 보이고, 무엇을 몇 건 셌는지(기간·조건·건수·순지출)는 아래 작게 보인다. 자리표시가 없거나, 모르는 자리표시, 말한 글·찾은 기간에 같은 단위로 없는 숫자, 수 낱말(두 번·만 원)·견주는 말(지난달보다·늘었)·하루 평균이 있으면(지어낸 값일 수 있음) 앱이 만든 문장("이번 달 대중교통 거래는 3건, 모두 4,400원이에요.")으로 답한다. 가장 최근 한 건을 고른 조회는 그 거래로 답하고, 기간을 말하지 않은 조회는 오늘까지 센다(미리 등록된 앞날짜 정기지출 빼고). AI에게 보내는 것은 그대로(거래 내역 없음).
+- 파일: src/services/aiCommand.js(COMMAND_RE·answer 칸·fillQueryAnswer·planTxQuery), src/services/textEntry.js(not_expense), src/components/AIEntry/AIEntry.js·TextPanel.js(onNotEntry)·CommandPanel.js·AIAssistant.js·AIEntry.css, public/privacy.html, AGENTS.md, 테스트(aiCommand·aiCommandMore·textEntry·AIEntry.command)

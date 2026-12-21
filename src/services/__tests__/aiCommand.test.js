@@ -148,10 +148,130 @@ describe('거래 고치기·지우기', () => {
     tx(db, { amount: 4500 });
     tx(db, { amount: 10000, discount_amount: 1000, detail: '김밥', sub_category: '점심', date: '2026-11-02' });
     tx(db, { amount: 7000, date: '2026-10-30' });
-    const step = planAction(db, act('tx_query', { target: { date_from: '2026-11-01', date_to: TODAY, category: '식비' } }));
-    expect(step.title).toBe('2건 · 순지출 13,500원');
+    const step = planAction(db, act('tx_query', { target: { date_from: '2026-11-01', date_to: TODAY, category: '식비' } }), TODAY);
+    expect(step.title).toBe('이번 달 · 식비 — 2건 · 순지출 13,500원');
+    // AI가 답을 주지 않았으면 앱이 만든 문장으로 답한다
+    expect(step.answer).toBe('이번 달 식비 거래는 2건, 모두 13,500원이에요.');
     expect(step.auto).toBe(true);
     expect(isRunnable(step)).toBe(false);
+  });
+});
+
+describe('묻는 말에 답하기 (I-077)', () => {
+  const transitDb = () => {
+    const db = makeDb();
+    db.run("INSERT INTO budget_categories (name, sort_order) VALUES ('교통', 3)");
+    db.run("INSERT INTO sub_categories (budget_category, name, sort_order) VALUES ('교통','대중교통',1)");
+    const bus = o => tx(db, { budget_category: '교통', sub_category: '대중교통', detail: '버스', amount: 1500, ...o });
+    bus({ date: '2026-11-03' });
+    bus({ date: '2026-11-03', detail: '지하철', amount: 1400 });
+    bus({ date: '2026-11-07' });
+    bus({ date: '2026-10-28' }); // 지난달 — 이번 달에 세지 않는다
+    tx(db, { date: '2026-11-08' }); // 다른 카테고리
+    return db;
+  };
+  const MONTH = { date_from: '2026-11-01', date_to: TODAY, sub_category: '대중교통' };
+  const ask = (db, answer, { target = MONTH, text = '' } = {}) => planAction(db, { ...act('tx_query', { target }), answer }, TODAY, { text });
+
+  test.each([
+    '이번달 대중교통 몇번탔어?', '이번 달 대중교통 몇 번 탔어', '스타벅스 마지막으로 언제 갔어', '이번 달 제일 비싼 거 뭐야',
+    '외식 평균 얼마 정도야', '병원 며칠 갔지', '택시 몇 회 탔는지',
+  ])('%s → 명령(조회)', t => expect(looksLikeCommand(t)).toBe(true));
+  test.each([
+    '얼마 전에 산 커피 4500원', '점심 김치찌개 9천원 현금', '며칠 전 주유 5만원', '몇일전 택시 12000원', '언제나 가던 국밥집 9000원',
+  ])('%s → 새 거래', t => expect(looksLikeCommand(t)).toBe(false));
+
+  test('AI가 자리표시로 쓴 답을 이 기기의 거래로 채운다 — 횟수·합계', () => {
+    const step = ask(transitDb(), '이번 달 대중교통은 {count}번 탔어요. 모두 {total} 썼어요.');
+    expect(step.answer).toBe('이번 달 대중교통은 3번 탔어요. 모두 4,400원 썼어요.');
+    expect(step.title).toBe('이번 달 · 대중교통 — 3건 · 순지출 4,400원');
+  });
+
+  test('평균·가장 큰 것·처음과 최근 날짜·날 수·많이 쓴 카테고리·자주 적은 곳', () => {
+    const db = transitDb();
+    const all = { date_from: '2026-10-01', date_to: TODAY };
+    expect(ask(db, '평균 {avg}, 가장 큰 건 {max}이에요', { target: MONTH }).answer).toBe('평균 1,467원, 가장 큰 건 버스 1,500원이에요');
+    expect(ask(db, '처음은 {first}, 마지막은 {last}, {days}일 탔어요').answer).toBe('처음은 11월 3일, 마지막은 11월 7일, 2일 탔어요');
+    expect(ask(db, '가장 많이 쓴 곳은 {top_category}, 가장 자주 적은 건 {top_place}예요', { target: all }).answer)
+      .toBe('가장 많이 쓴 곳은 교통 5,900원, 가장 자주 적은 건 버스(3번)예요');
+  });
+
+  test('가장 최근 날짜는 오늘까지 중에서 — 미리 등록된 앞날짜 거래는 마지막으로 간 날이 아니다', () => {
+    const db = transitDb();
+    tx(db, { budget_category: '교통', sub_category: '대중교통', detail: '버스', amount: 1500, date: '2026-11-25' });
+    expect(ask(db, '마지막은 {last}이에요', { target: { sub_category: '대중교통' } }).answer).toBe('마지막은 11월 7일이에요');
+  });
+
+  test('AI가 숫자를 직접 쓰거나 모르는 자리표시를 쓰면 앱이 만든 문장으로 답한다 — 지어낸 숫자를 보이지 않게', () => {
+    const db = transitDb();
+    const fallback = '이번 달 대중교통 거래는 3건, 모두 4,400원이에요.';
+    expect(ask(db, '이번 달 대중교통은 7번 탔어요.').answer).toBe(fallback); // 자리표시 없음
+    expect(ask(db, '{count}번, 모두 15,000원이에요.').answer).toBe(fallback); // 말하지 않은 금액
+    expect(ask(db, '{count}번, 모두 {sum}이에요.').answer).toBe(fallback); // 모르는 자리표시
+    expect(ask(db, '{count}번 {total').answer).toBe(fallback); // 깨진 자리표시
+    // 수 낱말·견주는 말·하루 평균 — 앱이 채우지 않는 수다
+    expect(ask(db, '{count}번 탔고, 지난달보다 두 번 많아요.').answer).toBe(fallback);
+    expect(ask(db, '평균 만 원 정도, 모두 {total}이에요.').answer).toBe(fallback);
+    expect(ask(db, '하루에 {avg}꼴이에요.').answer).toBe(fallback);
+    expect(ask(db, '{count}번으로 늘었어요.').answer).toBe(fallback);
+    // 기간에서 온 숫자는 그 단위(년·월·일)로만 — 이번 달의 '1일'을 '1번'으로 쓰지 않게
+    expect(ask(db, '{count}번, 하루 평균 1번이에요.').answer).toBe(fallback);
+    expect(ask(db, '{count}번 중 1번은 지하철이에요.').answer).toBe(fallback);
+    // Object의 이름을 자리표시로 써도 채우지 않는다
+    expect(ask(db, '{count}번 {constructor}').answer).toBe(fallback);
+    expect(ask(db, '{__proto__}').answer).toBe(fallback);
+    // 찾은 기간·말한 글에 같은 단위로 있는 숫자는 쓸 수 있다
+    expect(ask(db, '11월에는 {count}번 탔어요.').answer).toBe('11월에는 3번 탔어요.');
+    expect(ask(db, '2026년 11월 1일부터 {count}번이에요.').answer).toBe('2026년 11월 1일부터 3번이에요.');
+    expect(ask(db, '지난 7일 동안 {count}번이에요.', { text: '지난 7일 동안 대중교통 몇 번?' }).answer).toBe('지난 7일 동안 3번이에요.');
+    expect(ask(db, '7번 버스는 {count}번이에요.', { text: '지난 7일 동안 대중교통 몇 번?' }).answer).toBe(fallback);
+  });
+
+  test('한 건만 고른 조회(가장 최근)는 건수·평균 같은 자리표시를 쓰지 않고, 그 거래로 답한다', () => {
+    const db = transitDb();
+    const latest = { sub_category: '대중교통', which: 'latest' };
+    expect(ask(db, '마지막은 {last}, {total}이었어요.', { target: latest }).answer).toBe('마지막은 11월 7일, 1,500원이었어요.');
+    const step = ask(db, '{count}번 갔고 마지막은 {last}이에요.', { target: latest });
+    expect(step.answer).toBe('가장 최근 대중교통 거래는 11월 7일 버스 1,500원이에요.');
+    expect(step.title).toBe('전체 기간 · 대중교통 · 가장 최근 것 — 1건 · 순지출 1,500원');
+  });
+
+  test('기간을 말하지 않으면 오늘까지 센다 — 미리 등록된 앞날짜 거래는 세지 않는다', () => {
+    const db = transitDb();
+    tx(db, { budget_category: '교통', sub_category: '대중교통', detail: '버스', amount: 1500, date: '2026-11-25' });
+    const step = ask(db, '대중교통은 {count}번 탔어요.', { target: { sub_category: '대중교통' } });
+    expect(step.answer).toBe('대중교통은 4번 탔어요.');
+    expect(step.title).toBe('오늘까지 · 대중교통 — 4건 · 순지출 5,900원');
+  });
+
+  test('끝 날짜만 말한 기간은 "○월 ○일까지"', () => {
+    const step = ask(transitDb(), '', { target: { date_to: '2026-11-05', sub_category: '대중교통' } });
+    expect(step.title).toBe('11월 5일까지 · 대중교통 — 3건 · 순지출 4,400원');
+    expect(step.answer).toBe('11월 5일까지 대중교통 거래는 3건, 모두 4,400원이에요.');
+  });
+
+  test('맞는 거래가 없으면 — 건수·합계는 0으로 채우고, 날짜·평균처럼 없는 값을 쓴 답은 앱이 답한다', () => {
+    const db = transitDb();
+    const none = { date_from: '2026-09-01', date_to: '2026-09-30', sub_category: '대중교통' };
+    expect(ask(db, '9월에는 대중교통을 {count}번 탔어요.', { target: none }).answer).toBe('9월에는 대중교통을 0번 탔어요.');
+    const step = ask(db, '마지막은 {last}이에요', { target: none });
+    expect(step.answer).toBe('9월 대중교통 거래는 없어요.');
+    expect(step.title).toBe('9월 · 대중교통 — 맞는 거래가 없어요');
+  });
+
+  test('buildPlan이 말한 글을 넘겨 답의 숫자를 확인한다', () => {
+    const db = transitDb();
+    const a = { ...act('tx_query', { target: MONTH }), answer: '지난 7일 동안 {count}번이에요.' };
+    expect(buildPlan(db, { actions: [a], entries: [], text: '지난 7일 동안 대중교통 몇 번?' }, TODAY).steps[0].answer).toBe('지난 7일 동안 3번이에요.');
+    expect(buildPlan(db, { actions: [a], entries: [] }, TODAY).steps[0].answer).toBe('이번 달 대중교통 거래는 3건, 모두 4,400원이에요.');
+  });
+
+  test('지시문에 답을 자리표시로 쓰라는 안내가 있고, 거래 금액은 없다', () => {
+    const db = transitDb();
+    const p = buildCommandPrompt(db, '이번달 대중교통 몇번탔어?', TODAY);
+    expect(p).toContain('{count}');
+    expect(p).toMatch(/숫자·금액·날짜는 자리표시로만/);
+    expect(p).not.toContain('4,400');
   });
 });
 
