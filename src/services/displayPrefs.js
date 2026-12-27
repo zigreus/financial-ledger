@@ -1,7 +1,7 @@
 /**
- * 이 기기의 화면 설정 (ROADMAP U-1 글씨 크기, U-2 화면 테마, U-7 열 때 가리기, U-8 처음 여는 화면)
+ * 이 기기의 화면 설정 (ROADMAP U-1 글씨 크기, U-2 화면 테마, U-7 열 때 가리기, U-8 처음 여는 화면, I-081 머리글 고양이)
  * — 기기마다 따로(localStorage). 가계부 DB에 두지 않는다
- * (가족이 각자 편한 대로, AGENTS §6). 설정 › 앱 › 이 기기 화면에서 고른다.
+ * (가족이 각자 편한 대로, AGENTS §6). 설정 › 앱 › 이 기기 화면에서 고른다(머리글 고양이는 머리글에서 눌러서).
  *
  *  - 글씨 크기: <html>의 --fs(배율). 화면의 글씨는 모두 calc(Npx * var(--fs))로 쓴다(src/index.css, displayPrefs.test.js가 지킨다).
  *  - 화면 테마: <html data-theme="dark|system">. 밝게(기본)는 속성을 두지 않는다 — 예전 화면 그대로.
@@ -124,7 +124,7 @@ const CHANGE_EVENT = 'ledger-display-prefs';
 function notifyChange() {
   try { window.dispatchEvent(new Event(CHANGE_EVENT)); } catch { /* 창이 없는 곳(테스트 노드 환경) */ }
 }
-/** 이 기기 화면 설정이 바뀌면 알린다(지금은 열 때 가리기 — 머리글의 🔒). 반환: 그만 듣는 함수 */
+/** 이 기기 화면 설정이 바뀌면 알린다(지금은 머리글에 보이는 것 — 열 때 가리기의 🔒, 고양이 표정). 반환: 그만 듣는 함수 */
 export function onDisplayPrefsChange(fn) {
   window.addEventListener(CHANGE_EVENT, fn);
   return () => window.removeEventListener(CHANGE_EVENT, fn);
@@ -137,6 +137,33 @@ export function getStartTab() {
 }
 export function setStartTab(key) {
   write(START_TAB_KEY, key === 'list' ? null : key);
+}
+
+// ── 머리글의 고양이 표정 (I-081) — 왼쪽 위 오냥을 누를 때마다 다음 표정으로 ─────────────
+
+export const HEADER_CAT_KEY = 'ledger_header_cat';
+/** 누르면 넘어가는 순서 — key는 CatFace의 표정 */
+export const HEADER_CATS = [
+  { key: 'oh', label: '오!' },
+  { key: 'smile', label: '활짝' },
+  { key: 'calm', label: '느긋' },
+  { key: 'tilt', label: '갸웃' },
+  { key: 'worry', label: '걱정' },
+];
+
+/** 머리글의 고양이 표정 — 기본은 앱 아이콘과 같은 오! */
+export function getHeaderCat() {
+  const k = read(HEADER_CAT_KEY);
+  return HEADER_CATS.some(c => c.key === k) ? k : 'oh';
+}
+export function setHeaderCat(key) {
+  write(HEADER_CAT_KEY, key === 'oh' ? null : key);
+  notifyChange();
+}
+/** 다음 표정으로 — 마지막 다음은 처음 */
+export function nextHeaderCat() {
+  const i = HEADER_CATS.findIndex(c => c.key === getHeaderCat());
+  setHeaderCat(HEADER_CATS[(i + 1) % HEADER_CATS.length].key);
 }
 
 /** 안드로이드인지 — 갤럭시 프라이버시 디스플레이 안내를 보일지 */

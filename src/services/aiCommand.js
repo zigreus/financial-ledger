@@ -43,7 +43,7 @@ import {
 } from './dbManager';
 import {
   FONT_SCALES, THEMES, START_TABS, getFontScale, setFontScale, getTheme, setTheme, getStartTab, setStartTab,
-  getHideOnOpen, setHideOnOpen,
+  getHideOnOpen, setHideOnOpen, HEADER_CATS, getHeaderCat, setHeaderCat,
 } from './displayPrefs';
 import { getDeviceMember, setDeviceMember } from './deviceMember';
 import { isValidDateStr, todayStr, currentYearMonth, addMonths, ymd } from './dateUtils';
@@ -71,6 +71,8 @@ const COMMAND_RE = new RegExp([
   '(가장|제일)\\s*(많이|자주|비싼|큰|적게|싼)|보여\\s*줘|찾아|[?？]',
   '카테고리|결제\\s*수단|구성원|테마|다크|어둡게|밝게|글씨|화면|열어\\s*줘|가\\s*줘',
   '일정|캘린더|달력|환율',
+  // 머리글의 고양이 표정(I-081) — "오냥 표정 웃는 걸로", "고양이 갸웃하게 해 줘". '고양이'만으로는 잡지 않는다 — 사료·병원비는 흔한 거래다
+  '표정|(고양이|오냥)\\s*(얼굴|아이콘|웃|활짝|느긋|갸웃|걱정|놀란)',
   // 여행 현금·교통카드(I-076) — "엔화 3만엔 환전 27만원", "ICOCA 2000엔 충전", "현금 인출 2만엔".
   // '충전'만으로는 잡지 않는다 — "전기차 충전 12000원"은 흔한 거래다. 교통카드 이름이나 외화 금액과 함께일 때만
   '환전|인출',
@@ -259,7 +261,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '[선택 기능 — 키: 이름 (지금)]',
     ...OPTIONAL_FEATURES.map(f => `${f.key}: ${f.label} (${f.isOn(db) ? '켜짐' : '꺼짐'})`),
     '',
-    `[이 기기 화면 설정] theme: ${THEMES.map(t => `${t.key}(${t.label})`).join(', ')} / font: ${FONT_SCALES.map(f => `${f.key}(${f.label})`).join(', ')} / start(처음 여는 화면): ${START_TABS.map(t => `${t.key}(${t.label})`).join(', ')} / member(이 기기 사용자): 구성원 이름 또는 없음 / hide(열 때 화면 가리기): on, off`,
+    `[이 기기 화면 설정] theme: ${THEMES.map(t => `${t.key}(${t.label})`).join(', ')} / font: ${FONT_SCALES.map(f => `${f.key}(${f.label})`).join(', ')} / start(처음 여는 화면): ${START_TABS.map(t => `${t.key}(${t.label})`).join(', ')} / member(이 기기 사용자): 구성원 이름 또는 없음 / hide(열 때 화면 가리기): on, off / cat(왼쪽 위 오냥 고양이 표정·아이콘): ${HEADER_CATS.map(c => `${c.key}(${c.label})`).join(', ')}`,
     `[화면 키] ${SCREENS.map(x => `${x.key}(${x.label})`).join(', ')}`,
     ...settingsPromptLines(db),
     '',
@@ -279,7 +281,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- goal: 월 목표금액 (changes.amount, setting.month — 비우면 늘 쓰는 목표, 없애려면 setting.value "해제")',
     '- budget: 카테고리 예산 (target.category, changes.amount, setting.month, 없애려면 setting.value "해제")',
     '- feature: 선택 기능 켜고 끄기 (setting.key, setting.value on|off)',
-    '- display: 이 기기 화면 설정 (setting.key theme | font | start | member | hide, setting.value)',
+    '- display: 이 기기 화면 설정 (setting.key theme | font | start | member | hide | cat, setting.value)',
     '- add_category / add_sub_category / add_payment_method / add_member: 목록에 새 이름 (setting.name, 세부카테고리는 setting.parent)',
     ...Object.values(MORE_ACTIONS).map(h => h.help),
     '- open: 화면 열기 (setting.key 화면 키)',
@@ -891,6 +893,7 @@ const DISPLAY = {
     get: () => (getHideOnOpen() ? 'on' : 'off'),
     set: v => setHideOnOpen(v === 'on'),
   },
+  cat: { label: '고양이 표정', list: () => HEADER_CATS, get: getHeaderCat, set: setHeaderCat },   // 머리글 (I-081)
 };
 
 const NO_DISPLAY_VALUE = new Set(['없음', '해제', '정하지 않음']);

@@ -85,6 +85,7 @@ const MOODS = {
  *  - calm  일자 눈에 다문 ㅅ 입술: 평온할 때(카드 내역을 읽는 동안, 아직 계좌가 없을 때, 화면을 가려 둔 동안)
  *  - tilt  갸웃: 찾는 거래가 없을 때
  *  - worry 동그란 눈에 꾹 다문 입: 문제가 생겼을 때(불러오지 못함·화면 오류)
+ * 머리글의 고양이는 상황과 상관없이 사용자가 눌러 고른 표정이다(displayPrefs의 HEADER_CATS, I-081).
  * 파일을 받지 않고 바로 그린다 — 연결이 없거나 화면 오류가 났을 때도 보이게.
  */
 export default function CatFace({ mood = 'oh', size = 88 }) {

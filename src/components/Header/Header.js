@@ -1,7 +1,9 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { APP_NAME } from '../../config';
+import { HEADER_CATS, getHeaderCat, nextHeaderCat, onDisplayPrefsChange } from '../../services/displayPrefs';
 import { currentDriveName } from '../../services/storage/driveName';
+import CatFace from '../common/CatFace';
 import { drawCenteredEmoji } from './centeredEmoji';
 import './Header.css';
 
@@ -13,6 +15,7 @@ import './Header.css';
 // serviceDown: 인터넷은 되는데 저장소만 응답하지 않는다 — '오프라인' 대신 'OneDrive 문제'(저장소 쪽 장애일 수 있음, I-058)
 // onCover: '가계부를 열 때 가리기'(U-7)를 켰을 때 — 지금 바로 화면을 가리는 버튼
 // ledgerName·onSwitchLedger: 다른 계정이 공유한 가계부(M-2) — 제목 자리에 지금 가계부 이름, 누르면 가계부 바꾸기
+//   왼쪽 위 고양이와 이름을 누르면 표정이 바뀐다(I-081). 이름이 가계부 바꾸기일 때는 고양이만
 function Header({
   onRefresh, onSave, onLogout, onCover, ledgerName = '', onSwitchLedger = null, loading, saving, dirty, offline = false, catchingUp = false, syncing = false, serviceDown = false, pendingCount = 0, onSettings, settingsActive, userLabel,
   offlineLabel = '오프라인', offlineTitle = '연결이 없습니다 — 입력한 내용은 이 기기에 보관했다가 연결되면 저장합니다',
@@ -20,6 +23,10 @@ function Header({
   const { accounts } = useMsal();
   const userName = userLabel || accounts[0]?.name || accounts[0]?.username?.split('@')[0] || '';
   const drive = currentDriveName();
+  const title = ledgerName || APP_NAME;
+  // 고양이 표정(I-081) — AI 명령으로 바꿔도 바로 보이게 설정이 바뀌는 것을 듣는다
+  const [cat, setCat] = useState(getHeaderCat);
+  useEffect(() => onDisplayPrefsChange(() => setCat(getHeaderCat())), []);
   // 맞추는 중이면 🔄이 돈다 — 그림 중심으로 돌도록 돌기 시작할 때 이 기기의 이모지를 캔버스에 가운데 맞춰 그린다(I-060)
   const spinning = !!(loading || syncing || catchingUp);
   const glyphRef = useRef(null);
@@ -32,13 +39,20 @@ function Header({
   return (
     <header className="app-header">
       <div className="header-left">
-        <img src="/icon.svg" alt="" className="header-logo" />
-        {onSwitchLedger ? (
+        <button
+          type="button"
+          className="header-cat"
+          onClick={nextHeaderCat}
+          title="고양이 표정 바꾸기"
+          aria-label={`${onSwitchLedger ? '' : `${title} — `}고양이 표정 바꾸기 (지금 ${HEADER_CATS.find(c => c.key === cat).label})`}
+        >
+          <CatFace mood={cat} size={32} />
+          {!onSwitchLedger && <span className="header-title">{title}</span>}
+        </button>
+        {onSwitchLedger && (
           <button type="button" className="header-title header-title-btn" onClick={onSwitchLedger} title="가계부 바꾸기">
-            {ledgerName || APP_NAME} <span className="header-title-caret" aria-hidden="true">▾</span>
+            {title} <span className="header-title-caret" aria-hidden="true">▾</span>
           </button>
-        ) : (
-          <span className="header-title">{ledgerName || APP_NAME}</span>
         )}
       </div>
       <div className="header-right">

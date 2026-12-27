@@ -11,7 +11,7 @@ import {
   looksLikeCommand, parseCommand, buildCommandPrompt, buildPlan, planAction, findTargetTransactions,
   runPlan, undoPlan, isRunnable, describeRun,
 } from '../aiCommand';
-import { getTheme } from '../displayPrefs';
+import { getHeaderCat, getTheme, nextHeaderCat, setHeaderCat } from '../displayPrefs';
 
 vi.mock('../aiClient', async (importOriginal) => ({ ...(await importOriginal()), analyzeWithAI: vi.fn() }));
 
@@ -42,8 +42,9 @@ describe('명령처럼 보이는 글', () => {
   test.each([
     '방금 넣은 거 지워 줘', '어제 스타벅스 수정', '넷플릭스 정기지출 17000원으로', '식비 예산 50만원',
     '이번 달 외식 얼마 썼어?', '화면 어둡게', '월간 리포트 켜 줘', '카테고리 하나 만들어 줘',
+    '오냥 표정 웃는 걸로', '고양이 갸웃하게 해 줘', '오냥 아이콘 느긋한 걸로',
   ])('%s → 명령', (t) => expect(looksLikeCommand(t)).toBe(true));
-  test.each(['어제 점심 김치찌개 9천원 현금', '스타벅스 4500 카카오페이'])('%s → 새 거래', (t) => expect(looksLikeCommand(t)).toBe(false));
+  test.each(['어제 점심 김치찌개 9천원 현금', '스타벅스 4500 카카오페이', '고양이 사료 32000원 신한카드', '고양이 병원 5만원'])('%s → 새 거래', (t) => expect(looksLikeCommand(t)).toBe(false));
 });
 
 describe('지시문 — 목록만 보내고 거래 내역은 보내지 않는다', () => {
@@ -390,6 +391,25 @@ describe('설정·목록 — 바로 하고 되돌린다', () => {
     expect(dbChanged).toBe(false);
     undoPlan(db, records);
     expect(getTheme()).toBe('light');
+  });
+
+  test('머리글의 고양이 표정(이 기기) — 바로 바꾸고 되돌린다, 그사이 눌러서 바꿨으면 그대로 (I-081)', () => {
+    const db = makeDb();
+    expect(buildCommandPrompt(db, '오냥 웃는 걸로', TODAY)).toMatch(/cat\(.*고양이 표정.*\): oh\(오!\), smile\(활짝\)/);
+    const cat = value => planAction(db, act('display', { setting: { key: 'cat', value } }));
+    expect(cat('oh').error).toMatch(/이미 그렇게/);
+    expect(cat('강아지').ok).toBe(false);
+    const step = cat('smile');
+    expect([step.title, step.auto]).toEqual(['고양이 표정: 활짝 (이 기기)', true]);
+    const first = runPlan(db, [step]);
+    expect([getHeaderCat(), first.dbChanged]).toEqual(['smile', false]);
+    undoPlan(db, first.records);
+    expect(getHeaderCat()).toBe('oh');
+    const second = runPlan(db, [cat('갸웃')]);
+    nextHeaderCat();
+    expect(undoPlan(db, second.records)).toEqual({ undone: 0, kept: 1 });
+    expect(getHeaderCat()).toBe('worry');
+    setHeaderCat('oh');
   });
 
   test('모르는 할 일·화면은 막는다', () => {
