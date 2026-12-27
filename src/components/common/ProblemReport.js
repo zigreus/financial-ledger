@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { CONTACT_EMAIL } from '../../config';
+import { APP_NAME, CONTACT_EMAIL } from '../../config';
 import { ERROR_LOG_MAX, clearErrorLog, getErrorLog } from '../../services/errorLog';
 import { MAIL_ERRORS_MAX, buildProblemReport } from '../../services/problemReport';
 import { copyText } from './copyText';
 import './ProblemReport.css';
 
-const MAIL_SUBJECT = '[지금 가계부] 문제 알리기';
+const MAIL_SUBJECT = `[${APP_NAME}] 문제 알리기`;
 
 /**
  * 문제 알리기 (I-038, ROADMAP M-5) — 이 기기에 남은 오류 기록(services/errorLog)과 앱 정보를 글로 보여 주고,

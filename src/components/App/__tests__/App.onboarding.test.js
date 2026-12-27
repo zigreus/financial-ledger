@@ -84,6 +84,7 @@ test('빈 가계부를 처음 열면 첫 실행 안내가 열리고, 기본값�
   const c = await openApp(M.createDatabase(SQL, null).db);
   expect(onboarding(c)).not.toBeNull();
 
+  expect(onboarding(c).querySelector('.cat-face').getAttribute('data-mood')).toBe('smile');
   expect(c.querySelector('.onb-account').textContent).toContain('me@outlook.com의 OneDrive');
   await click(button(c, '맞벌이'));
   await click(button(c, '이대로 시작하기'));
@@ -95,6 +96,7 @@ test('빈 가계부를 처음 열면 첫 실행 안내가 열리고, 기본값�
 
   const guide = c.querySelector('.first-entry');
   expect(guide.textContent).toContain('첫 거래를 입력해 볼까요?');
+  expect(guide.querySelector('.cat-face').getAttribute('data-mood')).toBe('oh');
   expect(guide.querySelectorAll('.first-entry-steps li')).toHaveLength(3);
   expect(guide.querySelector('.first-entry-warn')).toBeNull();
   await click(button(c, '첫 거래 입력해 보기'));

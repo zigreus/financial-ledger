@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { InteractionStatus } from '@azure/msal-browser';
 import { loginRequest } from '../../auth/msalConfig';
-import { AZURE_CLIENT_ID, PRIVACY_URL, TERMS_URL } from '../../config';
+import { APP_NAME, AZURE_CLIENT_ID, PRIVACY_URL, TERMS_URL } from '../../config';
 import { isGoogleConfigured, startGoogleLogin, peekGoogleNotice, clearGoogleNotice } from '../../auth/googleAuth';
 import './LoginPage.css';
 
@@ -54,8 +54,8 @@ function LoginPage() {
   return (
     <div className="login-page">
       <div className="login-card">
-        <img src="/favicon_b2.ico" alt="" className="login-icon" />
-        <h1>지금 가계부</h1>
+        <img src="/icon.svg" alt="" className="login-icon" />
+        <h1>{APP_NAME}</h1>
         <p className="login-subtitle">가족 모두가 함께 쓰는 스마트 가계부</p>
         {/* 로그인하지 않고도 무슨 앱인지·데이터가 어디에 있는지 보이게 (I-038, ROADMAP M-5) */}
         <ul className="login-intro" aria-label="앱 소개">

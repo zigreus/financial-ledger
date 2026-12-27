@@ -6,7 +6,12 @@
   align-items: center;
   justify-content: center;
   gap: 16px;
+  padding: 24px 16px;
+  box-sizing: border-box;
 }
+.loading-page > p { text-align: center; }
+/* 공통 버튼의 flex: 1은 가로 줄에서 나눠 채우는 값 — 세로로 쌓는 이 화면에서는 버튼이 화면 높이만큼 늘어난다 (B-106) */
+.loading-page > .btn-primary { flex: none; padding-inline: 20px; }
 
 .spinner {
   width: 40px; height: 40px;
@@ -158,7 +163,7 @@
 }
 
 /* 가계부를 불러오지 못한 화면의 문제 알리기 (I-038) */
-.load-report { width: 100%; max-width: 480px; padding: 0 16px; box-sizing: border-box; }
+.load-report { width: 100%; max-width: 480px; }
 .load-report-wait { font-size: calc(13px * var(--fs)); color: var(--text-muted); text-align: center; }
 
 /* AI 버튼 (I-051) — 어느 화면에서나 AI 창을 연다. 아래 막대 바로 위 오른쪽 */

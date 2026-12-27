@@ -113,6 +113,8 @@
   font-size: calc(14px * var(--fs));
 }
 
+.cs-allgood .cat-face { margin-bottom: 10px; }
+
 /* 섹션 */
 .cs-section { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .cs-section-head {

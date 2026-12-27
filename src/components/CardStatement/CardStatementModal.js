@@ -12,6 +12,7 @@ import {
 import { formatAmount } from '../../services/formulaEvaluator';
 import { useDbSnapshot } from '../../hooks/useDbSnapshot';
 import ModalOverlay from '../common/ModalOverlay';
+import CatFace from '../common/CatFace';
 import AISettingsForm from '../AIEntry/AISettingsForm';
 import { SourceBadge, CategoryPathSelect, splitCategoryPath, categoryText, fmtForeign } from '../AIEntry/SuggestionCard';
 import '../AIEntry/AIEntry.css';
@@ -309,6 +310,7 @@ export default function CardStatementModal({ db, dataVersion, onChanged, onClose
   } else if (step === 'analyzing') {
     body = (
       <div className="cs-pad">
+        <CatFace mood="calm" size={96} />
         <div className="rs-box rs-analyzing">
           <div className="rs-analyzing-text">
             <span className="rs-spinner" />
@@ -339,6 +341,8 @@ export default function CardStatementModal({ db, dataVersion, onChanged, onClose
     // 0건이면 기간 안 가계부 전부가 "카드에 없음"으로 뜨므로 숨긴다
     const notOnCardShown = noRows ? [] : notOnCard;
     const allGood = !noRows && !mismatched.length && !missing.length && !notOnCard.length && !toRemove.length;
+    // 읽지 못해 뺀 행이 있으면 '모두'가 아니라 읽은 것만 맞은 것이다
+    const skipped = statement.unreadable > 0 || statement.zeroAmount > 0;
     const cautious = missing.filter(m => !m.autoCheck).length;
 
     body = (
@@ -365,7 +369,12 @@ export default function CardStatementModal({ db, dataVersion, onChanged, onClose
             <div className="rs-error-text">읽은 카드 내역이 없습니다 — 결제 목록이 보이는 캡처나 명세서로 다시 시도해 주세요.</div>
           </div>
         )}
-        {allGood && <div className="cs-allgood">카드 내역과 가계부가 모두 맞습니다 👍</div>}
+        {allGood && (
+          <div className="cs-allgood">
+            {!skipped && <CatFace mood="smile" size={72} />}
+            {skipped ? '읽은 카드 내역은 가계부와 맞습니다' : '카드 내역과 가계부가 모두 맞습니다 👍'}
+          </div>
+        )}
         {(statement.note || statement.unreadable > 0 || statement.zeroAmount > 0 || statement.discountLines > 0) && (
           <ul className="rs-warnings">
             {statement.unreadable > 0 && <li>날짜를 읽지 못한 {statement.unreadable}건은 비교에서 뺐습니다</li>}

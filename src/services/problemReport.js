@@ -2,6 +2,7 @@
  * 문제 알리기 글 (I-038, ROADMAP M-5) — 사용자가 읽어 보고 고친 뒤 직접 보낸다. 앱이 보내지 않는다(AGENTS §1).
  * 오류 기록(./errorLog.js)은 앱을 열 때부터 쓰지만 이 글은 '문제 알리기' 화면(common/ProblemReport, 열 때 불러옴)만 쓴다.
  */
+import { APP_NAME } from '../config';
 import { ERROR_LOG_MAX, appVersion, getErrorLog } from './errorLog';
 
 /** 메일로 보낼 때 담는 오류 수 — 메일 주소(mailto)가 너무 길면 메일 앱이 자르거나 열지 못한다. 모두 보내려면 복사 */
@@ -40,7 +41,7 @@ export function buildProblemReport({
     ? ` (${errors.length}건 중 최근 ${shown.length}건)`
     : ` (${errors.length}건, 최근 것부터)`;
   return [
-    '[지금 가계부 문제 알리기]',
+    `[${APP_NAME} 문제 알리기]`,
     '',
     '■ 무슨 일이 있었나요?',
     String(note || '').trim() || '(여기에 적어 주세요)',

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import CatFace from '../common/CatFace';
 import './PrivacyCurtain.css';
 
 /**
@@ -50,7 +51,7 @@ export default function PrivacyCurtain({ onReveal }) {
   return (
     <button type="button" className="privacy-curtain" onClick={onReveal} aria-label="가린 화면 보기" ref={ref}>
       <span className="privacy-curtain-box">
-        <span className="privacy-curtain-icon" aria-hidden="true">🔒</span>
+        <CatFace mood="calm" size={96} />
         <span className="privacy-curtain-title">화면을 가려 두었어요</span>
         <span className="privacy-curtain-hint">눌러서 보기</span>
       </span>

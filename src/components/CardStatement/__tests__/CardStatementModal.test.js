@@ -232,6 +232,21 @@ test('부분취소는 "부분취소 반영"으로 일치에 보이고, 취소 �
   expect(container.textContent).toContain('카드 100,000원 − 취소 47,700원 = 가계부 52,300원');
 });
 
+test('모두 맞으면 웃는 고양이와 함께 알리고, 읽지 못해 뺀 건이 있으면 "모두 맞습니다"라고 하지 않는다 (I-079)', async () => {
+  const all = [row('2026-11-03', '쿠팡', 30000), row('2026-11-02', 'GS25', 5000), row('2026-11-04', '스타벅스', 4500)];
+  await start();
+  await openAndAnalyze(all);
+  expect(container.querySelector('.cs-allgood').textContent).toContain('모두 맞습니다');
+  expect(container.querySelector('.cs-allgood .cat-face').getAttribute('data-mood')).toBe('smile');
+  for (const lost of [row('2026-02-30', '모르는 날짜', 1000), row('2026-11-05', '해외결제', 0)]) {
+    await click(button('다른 내역 대조'));
+    await openAndAnalyze([...all, lost]);
+    expect(container.querySelector('.cs-allgood').textContent).toBe('읽은 카드 내역은 가계부와 맞습니다');
+    expect(container.querySelector('.cs-allgood .cat-face')).toBeNull();
+    expect(container.textContent).toContain('1건은 비교에서 뺐습니다');
+  }
+});
+
 test('청구할인 줄을 읽었으면 비교에서 빼고 알린다', async () => {
   await start();
   await openAndAnalyze([row('2026-11-04', '스타벅스', 4500), row('2026-11-04', '스타벅스 청구할인', -500)]);
@@ -373,6 +388,7 @@ describe('캡처 붙여넣기 (I-020)', () => {
     await start();
     analyzeStatement.mockImplementationOnce(() => new Promise(() => {})); // 끝나지 않는 대조
     await click(button('대조하기'));
+    expect(container.querySelector('.cat-face').getAttribute('data-mood')).toBe('calm');   // 읽는 동안의 고양이 (I-079)
     const calls = prepareDocuments.mock.calls.length;
     expect(await paste([png()])).toBe(false);
     expect(prepareDocuments.mock.calls.length).toBe(calls);

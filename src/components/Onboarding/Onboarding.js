@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import ModalOverlay from '../common/ModalOverlay';
+import CatFace from '../common/CatFace';
 import { categoryColor } from '../common/categoryColor';
 import { STARTER_TEMPLATES } from '../../data/starterTemplates';
 import { applyStarterSetup, starterSetupProblems, STARTER_NAME_MAX } from '../../services/dbManager';
@@ -82,6 +83,7 @@ export default function Onboarding({ db, accountLabel, onDone, onClose, onLater,
 
       {!template ? (
         <div className="onb-body">
+          <CatFace mood="smile" />
           <p className="onb-lead">
             어떤 살림인지 고르면 자주 쓰는 카테고리와 결제수단을 넣어 드려요.
             다음 화면에서 필요 없는 항목은 빼고 쓰는 카드는 더할 수 있어요. 넣은 뒤에도 설정에서 언제든 바꿀 수 있어요.

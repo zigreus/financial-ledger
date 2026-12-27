@@ -52,7 +52,7 @@ test('버전·운영(앱 이름)·문의 준비 중, 처리방침·약관은 새
   await show();
   const facts = container.querySelector('.about-facts').textContent;
   expect(facts).toContain('버전dev');
-  expect(facts).toContain('운영지금 가계부');
+  expect(facts).toContain('운영오냥');
   expect(facts).toContain('문의 메일 주소는 준비 중이에요');
   expect(container.textContent).toContain('로그인한 계정의 Google Drive에 저장되고');
   const links = [...container.querySelectorAll('.about-links a')].map(a => [a.textContent, a.getAttribute('href'), a.getAttribute('target')]);
@@ -112,7 +112,7 @@ test('문의 메일을 정하면 문의 링크와 메일로 보내기(제목·�
   const href = button('메일로 보내기').getAttribute('href');
   expect(href.startsWith('mailto:help@example.com?subject=')).toBe(true);
   const params = new URLSearchParams(href.split('?')[1]);
-  expect(params.get('subject')).toBe('[지금 가계부] 문제 알리기');
+  expect(params.get('subject')).toBe('[오냥] 문제 알리기');
   expect(params.get('body')).toBe(report());
   expect(container.textContent).not.toContain('앱을 알려 준 분께');
 });

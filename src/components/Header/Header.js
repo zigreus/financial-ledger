@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useMsal } from '@azure/msal-react';
+import { APP_NAME } from '../../config';
 import { currentDriveName } from '../../services/storage/driveName';
 import { drawCenteredEmoji } from './centeredEmoji';
 import './Header.css';
@@ -31,13 +32,13 @@ function Header({
   return (
     <header className="app-header">
       <div className="header-left">
-        <img src="/favicon_b2.ico" alt="" className="header-logo" />
+        <img src="/icon.svg" alt="" className="header-logo" />
         {onSwitchLedger ? (
           <button type="button" className="header-title header-title-btn" onClick={onSwitchLedger} title="가계부 바꾸기">
-            {ledgerName || '지금 가계부'} <span className="header-title-caret" aria-hidden="true">▾</span>
+            {ledgerName || APP_NAME} <span className="header-title-caret" aria-hidden="true">▾</span>
           </button>
         ) : (
-          <span className="header-title">{ledgerName || '지금 가계부'}</span>
+          <span className="header-title">{ledgerName || APP_NAME}</span>
         )}
       </div>
       <div className="header-right">

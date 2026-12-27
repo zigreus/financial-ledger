@@ -138,7 +138,7 @@ describe('문제 알리기 글', () => {
     recordError('둘째 오류');
     const text = buildProblemReport({ note: '  저장이 안 돼요  ', drive: 'Google Drive', win });
     expect(text).toBe([
-      '[지금 가계부 문제 알리기]',
+      '[오냥 문제 알리기]',
       '',
       '■ 무슨 일이 있었나요?',
       '저장이 안 돼요',

@@ -304,6 +304,7 @@ describe('리뷰에서 찾은 경우들', () => {
     const empty = container.querySelector('.empty-state');
     expect(empty.textContent).toContain('조건에 맞는 거래가 없습니다 (0건 · 0원)');
     expect(empty.textContent).toContain('검색어 "없는 가게"');
+    expect(empty.querySelector('.cat-face').getAttribute('data-mood')).toBe('tilt');
     await click(button('조건 모두 풀기'));
     expect(container.querySelector('.empty-state')).toBeNull();
   });

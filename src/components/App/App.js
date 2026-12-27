@@ -40,6 +40,7 @@ import { clearAIDraft, setAIDraftAccount } from '../../services/aiDraft';
 import { clearSharedItems, readLaunchAction, takeSharedItems } from '../../services/shareInbox';
 import { recordError } from '../../services/errorLog';
 import ProblemReport from '../common/lazyProblemReport';
+import CatFace from '../common/CatFace';
 import PrivacyCurtain from './PrivacyCurtain';
 import { collectOpenNotices, hasVisibleNotices } from '../TransactionList/OpenNotices';
 import { HIDE_AGAIN_AFTER_MS, getHideOnOpen, getStartTab, onDisplayPrefsChange } from '../../services/displayPrefs';
@@ -927,6 +928,7 @@ function App() {
   if (!db) {
     return (
       <div className="loading-page">
+        <CatFace mood={error && !loading ? 'worry' : 'smile'} size={112} />
         {loading ? (
           <>
             <div className="spinner" />

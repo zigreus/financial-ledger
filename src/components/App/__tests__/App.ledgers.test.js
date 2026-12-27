@@ -154,7 +154,7 @@ test('참여 링크로 열면 묻고, 열기를 누르면 공유받은 가계부
   await wait(10);
   expect(lastStorage().isShared).toBe(false);
   expect(shownDetails().some(t => t.includes('내 거래'))).toBe(true);
-  expect(document.body.querySelector('.header-title-btn').textContent).toContain('지금 가계부');
+  expect(document.body.querySelector('.header-title-btn').textContent).toContain('오냥');
 });
 
 test('나중에를 누르면 넣지 않고 링크는 남겨 두어, 다음에 앱을 열 때 다시 묻는다', async () => {

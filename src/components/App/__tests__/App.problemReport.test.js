@@ -88,6 +88,21 @@ test('가계부를 불러오지 못한 화면에서도 문제 알리기를 열 �
   expect(text).toContain('[화면에 알린 오류] 불러오기 실패: OneDrive 읽기 오류: 503 Service Unavailable');
 });
 
+test('고양이 표정 — 불러오는 동안은 웃는 얼굴, 불러오지 못했으면 걱정하는 얼굴, 다시 불러오면 다시 웃는 얼굴 (I-079)', async () => {
+  const mood = () => container.querySelector('.loading-page .cat-face').getAttribute('data-mood');
+  shared.loaded = false;
+  shared.loading = true;
+  await show();
+  expect(mood()).toBe('smile');
+  shared.loading = false;
+  shared.error = '불러오기 실패: 503';
+  await show();
+  expect(mood()).toBe('worry');
+  shared.loading = true;
+  await show();
+  expect(mood()).toBe('smile');
+});
+
 test('다시 불러오는 동안에도 적던 글이 남고, 가계부를 열면 닫혀 다음 실패 때는 버튼부터', async () => {
   shared.loaded = false;
   shared.error = '불러오기 실패: 503';
@@ -117,6 +132,7 @@ test('화면을 그리다 멈추면 흰 화면 대신 안내·다시 열기·문
   function Broken() { throw new TypeError('cannot read x'); }
   await show(<ErrorBoundary><Broken /></ErrorBoundary>);
   expect(container.querySelector('.crash-title').textContent).toBe('화면을 그리다 문제가 생겼어요');
+  expect(container.querySelector('.crash-card .cat-face').getAttribute('data-mood')).toBe('worry');
   expect(button('다시 열기')).toBeDefined();
   expect(getErrorLog().some(e => e.kind === '화면 오류' && e.message === 'TypeError: cannot read x')).toBe(true);
   await act(async () => { button('문제 알리기').click(); });

@@ -113,6 +113,7 @@ describe('U-7 가계부를 열 때 가리기', () => {
     window.localStorage.setItem(HIDE_ON_OPEN_KEY, '1');
     await open();
     expect(curtain().textContent).toContain('화면을 가려 두었어요');
+    expect(curtain().querySelector('.cat-face').getAttribute('data-mood')).toBe('calm');
     await click(curtain());
     expect(curtain()).toBeNull();
   });

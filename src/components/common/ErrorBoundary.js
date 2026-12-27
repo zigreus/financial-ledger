@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { recordError } from '../../services/errorLog';
 import ProblemReport from './lazyProblemReport';
+import CatFace from './CatFace';
 import './ErrorBoundary.css';
 
 /**
@@ -28,6 +29,7 @@ export default class ErrorBoundary extends React.Component {
     return (
       <div className="crash-page">
         <div className="crash-card">
+          <CatFace mood="worry" />
           {/* 알림(role=alert)은 안내에만 — 아래 문제 알리기에 적을 때마다 화면 낭독기가 다시 읽지 않게 */}
           <div role="alert">
             <h1 className="crash-title">화면을 그리다 문제가 생겼어요</h1>

@@ -28,6 +28,6 @@
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
 }
-.privacy-curtain-icon { font-size: calc(28px * var(--fs)); }
+.privacy-curtain-box .cat-face { margin-bottom: 8px; }
 .privacy-curtain-title { font-size: calc(16px * var(--fs)); font-weight: 700; }
 .privacy-curtain-hint { font-size: calc(13px * var(--fs)); color: var(--primary-text); font-weight: 600; }

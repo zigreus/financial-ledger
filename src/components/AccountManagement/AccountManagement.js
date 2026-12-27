@@ -9,6 +9,7 @@ import {
 import ModalOverlay from '../common/ModalOverlay';
 import { downloadText } from '../common/download';
 import AmountInput from '../common/AmountInput';
+import CatFace from '../common/CatFace';
 import { useStoredToggle } from '../../hooks/useStoredToggle';
 import { useDbSnapshot } from '../../hooks/useDbSnapshot';
 import { evaluateFormula, parseOptionalAmount, isIncompleteFormula } from '../../services/formulaEvaluator';
@@ -171,6 +172,7 @@ function AccountList({ db, dataVersion, accounts, defaultAccountId, showNavForm,
 
       {accounts.length === 0 ? (
         <div className="acct-empty">
+          <CatFace mood="calm" />
           <p>등록된 계좌가 없습니다.</p>
           <button className="btn-primary" onClick={() => setShowForm(true)}>첫 계좌 추가하기</button>
         </div>

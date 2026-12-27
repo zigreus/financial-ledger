@@ -1,6 +1,6 @@
 /* eslint-disable no-restricted-globals */
 /**
- * 지금 가계부 서비스 워커 (I-024, ROADMAP C-4)
+ * 오냥 서비스 워커 (I-024, ROADMAP C-4)
  *
  *  1) 연결 없이 열기 — 앱 화면(index.html과 그것이 가리키는 /assets/* 빌드 파일, sql-wasm.wasm, 아이콘)을 이 기기에 둔다.
  *     열 때 불러오는 화면의 파일(I-033)도 빌드가 index.html에 prefetch로 적어 두므로 함께 받아 둔다(vite.config.mjs).
@@ -19,11 +19,11 @@
  * 캐시 이름을 바꾸면(SHELL_CACHE) 새 워커가 켜질 때 옛 앱 화면 캐시를 지운다.
  */
 
-const SHELL_CACHE = 'shell-v2';
+const SHELL_CACHE = 'shell-v3';
 const ASSET_CACHE = 'assets';
 const INBOX_CACHE = 'share-inbox';
 const NETWORK_TIMEOUT_MS = 4000; // 연결이 약할 때 이만큼만 기다리고 둔 것을 쓴다
-const ICONS = ['/favicon_b2.ico', '/logo192_b2.png', '/logo512_b2.png', '/logo192_transparent.png'];
+const ICONS = ['/icon.svg', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/icon-maskable-192.png', '/icon-maskable-512.png'];
 const NETWORK_FIRST = new Set(['/sql-wasm.wasm', '/manifest.json']);
 // 앱 화면이 아닌 정적 페이지(개인정보처리방침·이용약관, I-038) — 연결이 없을 때 앱 화면(index.html)을 대신 열지 않고,
 // 한 번 본 것이 있으면 그것을 보인다
@@ -119,6 +119,8 @@ async function keepIndex(res) {
     await shell.put('/sql-wasm.wasm', wasm);
   }
   await shell.put('/index.html', new Response(html, { headers: { 'Content-Type': type } }));
+  // 바로 전 index.html을 모르면(SHELL_CACHE 이름을 올린 뒤 첫 설치) 열려 있는 옛 화면이 쓸 파일을 가릴 수 없어 지우지 않는다 — 다음에 열 때 지운다 (I-078)
+  if (!old) return;
   const keep = new Set([...refs, ...(oldHtml.match(ASSET_RE) || [])]);
   const keys = await assets.keys();
   await Promise.all(keys.filter(k => !keep.has(new URL(k.url).pathname)).map(k => assets.delete(k)));

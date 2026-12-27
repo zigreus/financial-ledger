@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-106, I-078
+다음 번호: B-107, I-080
 
 ## 요약표
 
@@ -121,6 +121,7 @@
 | B-103 | ✅ | 높음 | AI | Gemini로 AI 입력이 자주 실패함 — 모델 한도에 걸리면 바로 끝나고, 생각 폭주·빈 답에도 다시 하지 않으며, 실패 원인이 기록에 남지 않음 |
 | B-104 | ✅ | 중간 | 여행 현금 | 엔화를 환전·출금한 기록이 없는데 거래 입력의 '남은 현금'이 -2,506 JPY처럼 줄어든 것으로 보임 |
 | B-105 | ✅ | 중간 | AI | 일정을 말하지 않은 외화 결제(해외 구독 등)를 상관없는 여행 일정에 붙이고 카테고리도 여행으로 바꿈 |
+| B-106 | ✅ | 낮음 | 화면 | 가계부를 불러오지 못한 화면에서 '가계부 불러오기' 버튼이 화면 높이만큼 길게 늘어남 |
 | I-001 | ✅ | - | 테스트 | 자동 테스트 0개 → dbManager 핵심 로직 테스트 추가 |
 | I-002 | ✅ | - | 정리 | 죽은 코드(trips 테이블·함수, holidays 테이블, 미사용 함수) 정리 |
 | I-003 | ✅ | - | 구조 | 요약 SQL 함수 9개 복붙 → 공통 함수 |
@@ -198,6 +199,8 @@
 | I-075 | ✅ | - | AI | AI 키 넣기가 어려움 — 키 페이지를 찾아가 복사해 와 붙여넣고 연결 확인·저장까지 직접 해야 함 |
 | I-076 | ✅ | - | 여행 현금 | 여행 지갑이 뽑은 현금만 세어 교통카드(ICOCA 등)에 충전한 돈과 그 잔액을 관리할 수 없음 |
 | I-077 | ✅ | - | AI 명령 | "대중교통 몇 번 탔어?"에 답하지 못하고, 조회 결과도 '3건 · 순지출 4,400원'처럼 기계적으로만 보임 |
+| I-078 | ✅ | - | 화면 | 앱 아이콘이 'B2' 글자이고 이름이 '지금 가계부'라 밖에서 앱을 열 때 그럴싸하지 않음 |
+| I-079 | ✅ | - | 화면 | 아이콘에만 고양이가 있고 앱 안의 기다림·빈 화면·오류 화면은 글뿐이라 밋밋함 |
 
 
 ## 상세
@@ -1146,6 +1149,15 @@
 - 해결: 여행 일정은 사용자가 말했을 때(그 통화의 여행)나 결제 날짜가 그 통화의 여행 기간일 때만 붙이고, 아니면 오늘 환율로 원화만 센다('이 날짜에 USD 여행 일정이 없어 원화 금액만 기록됩니다', 사용자 요청).
 - 파일: src/services/receiptAssistant.js(findTrip·noTripWarning), src/services/textEntry.js, src/services/exchangeRates.js(주석), 테스트(textEntry·photoEntry·cardSms·SuggestionCard)
 
+### B-106 가계부를 불러오지 못한 화면에서 '가계부 불러오기' 버튼이 화면 높이만큼 길게 늘어남
+- 상태: ✅ 해결 (2026-12-27)
+- 심각도: 낮음
+- 영역: 화면
+- 문제: 가계부를 불러오지 못하면 보이는 화면에서 파란 '가계부 불러오기' 버튼이 남은 높이를 모두 채워 커다란 판처럼 보였다.
+- 원인: 공통 버튼(.btn-primary)의 flex: 1은 가로로 나란히 놓인 버튼이 너비를 나눠 갖는 값인데, 이 화면은 세로로 쌓아 높이로 늘어났다.
+- 해결: 이 화면의 버튼은 늘어나지 않게(flex: none) 하고 옆 여백을 옆의 버튼과 맞췄다.
+- 파일: src/components/App/App.css
+
 ### I-001 자동 테스트 0개 → dbManager 핵심 로직 테스트 추가
 - 상태: ✅ 해결 (2026-11-07)
 - 영역: 테스트
@@ -1784,3 +1796,21 @@
 - 원인: 명령으로 볼 말에 '몇 번·언제·며칠·평균'과 물음표가 없어 질문이 말로 입력(거래 기록용 AI)으로 갔고, 그 AI가 거래를 못 찾으면 되묻기만 했으며, 조회는 앱이 정한 틀의 숫자만 보였다.
 - 해결: 묻는 말(몇 번/회/건·며칠·언제·얼마·평균·가장/제일·물음표 — 얼마 전·며칠 전·언제나는 빼고)을 명령으로 읽고, 말로 입력의 AI가 지출이 아니라 질문·부탁이라고 표시한 글(not_expense, 금액만 빠진 지출은 아님)은 되묻기 전에 AI 명령으로 한 번 더 읽는다(명령에서 넘어온 글은 다시 보내지 않아 맴돌지 않음). 조회(tx_query)는 AI가 질문에 답하는 문장을 자리표시({count}·{total}·{avg}·{max}·{first}·{last}·{days}·{top_category}·{top_place})로 돌려주면 이 기기의 거래로 채워 크게 보이고, 무엇을 몇 건 셌는지(기간·조건·건수·순지출)는 아래 작게 보인다. 자리표시가 없거나, 모르는 자리표시, 말한 글·찾은 기간에 같은 단위로 없는 숫자, 수 낱말(두 번·만 원)·견주는 말(지난달보다·늘었)·하루 평균이 있으면(지어낸 값일 수 있음) 앱이 만든 문장("이번 달 대중교통 거래는 3건, 모두 4,400원이에요.")으로 답한다. 가장 최근 한 건을 고른 조회는 그 거래로 답하고, 기간을 말하지 않은 조회는 오늘까지 센다(미리 등록된 앞날짜 정기지출 빼고). AI에게 보내는 것은 그대로(거래 내역 없음).
 - 파일: src/services/aiCommand.js(COMMAND_RE·answer 칸·fillQueryAnswer·planTxQuery), src/services/textEntry.js(not_expense), src/components/AIEntry/AIEntry.js·TextPanel.js(onNotEntry)·CommandPanel.js·AIAssistant.js·AIEntry.css, public/privacy.html, AGENTS.md, 테스트(aiCommand·aiCommandMore·textEntry·AIEntry.command)
+
+### I-078 앱 아이콘이 'B2' 글자이고 이름이 '지금 가계부'라 밖에서 앱을 열 때 그럴싸하지 않음
+- 상태: ✅ 해결 (2026-12-27)
+- 심각도: -
+- 영역: 화면
+- 문제: 홈 화면·탭의 아이콘이 'B2'라는 글자이고 이름도 '지금 가계부'라, 밖에서 앱을 열면 없어 보였다(사용자 요청).
+- 원인: 아이콘이 임시로 만든 글자 그림이었고, 안드로이드가 모양대로 자르는 아이콘(maskable)과 아이폰용 아이콘(apple-touch-icon)이 따로 없었다.
+- 해결: 이름을 '오냥'으로 바꾸고(머리글·로그인·설정 › 앱·문제 알리기·개인정보처리방침·이용약관·설치 이름), 아이콘은 우리 집 턱시도 고양이가 연한 파랑 바탕에서 빼꼼 올라와 '오!' 하는 그림(icon.svg가 원본)으로 새로 그려 탭·홈 화면·maskable(가장 작게 잘라도 입·볼이 남게 고양이를 올림)·아이폰용 크기를 모두 만들었다. 눈동자는 세로로 가늘게·크게·거의 꽉 채운 것을 비교해, 크고 동그랗되 작은 크기에서도 초록이 보이게 테를 남긴 것으로 골랐다. 앱 이름은 config.js의 APP_NAME 하나로 모았다. 서비스 워커의 화면 보관함을 새 이름(shell-v3)으로 올려 새 아이콘을 받게 했고(이름을 올릴 때 열려 있는 옛 화면이 쓸 파일은 지우지 않음), 파일이 빠지거나 이름이 서로 다르면 테스트가 알린다. OneDrive·Google Drive의 폴더와 파일 이름은 그대로라 가계부에는 영향이 없다. Microsoft·Google 로그인 동의 화면의 앱 이름은 각 콘솔에서 따로 바꿔야 한다.
+- 파일: public/icon.svg·icon-192/512.png·icon-maskable-192/512.png·apple-touch-icon.png(새), public/favicon.ico·manifest.json·sw.js·privacy.html·terms.html, index.html, src/config.js, src/components/Header/*, src/components/LoginPage/*, src/components/SettingsView/sections/AboutSection.js·DisplaySettings.js·LedgerShareBlock.js, src/components/common/ProblemReport.js, src/services/problemReport.js, AGENTS.md, README.md, SETUP.md, docs/ROADMAP.md, .claude/skills/ai-command/SKILL.md, 테스트(appIcons(새)·serviceWorkerCache(새)·About.ui·App.ledgers·errorLog)
+
+### I-079 아이콘에만 고양이가 있고 앱 안의 기다림·빈 화면·오류 화면은 글뿐이라 밋밋함
+- 상태: ✅ 해결 (2026-12-27)
+- 심각도: -
+- 영역: 화면
+- 문제: 고양이가 아이콘·머리글에만 있고, 불러오는 중·빈 화면·오류 화면은 글과 버튼뿐이었다(사용자 요청: 표정을 상황에 따라 섞어 쓰기).
+- 원인: 앱 안에서 쓸 그림이 없었다.
+- 해결: 아이콘과 같은 고양이의 표정 다섯 가지를 상황에 맞춰 보인다 — 놀란 오!(첫 거래 안내), ㅅ 입술로 활짝(가계부를 불러오는 중, 가계부 시작하기, 카드 대조가 모두 맞음), 일자 눈에 다문 ㅅ 입술(카드 내역을 읽는 동안·계좌 없음·화면 가리개 — 🔒 대신), 갸웃(조건에 맞는 거래 없음), 동그란 눈에 꾹 다문 입(불러오지 못함·화면 오류). 눈동자는 실제 고양이처럼 평온할 때만 일자로 가늘다. 카드 대조에서 읽지 못해 뺀 건이 있으면 웃는 고양이 없이 '읽은 카드 내역은 가계부와 맞습니다'로 적고, 불러오는 화면의 긴 글은 가운데로 맞추고 화면 가장자리에 붙지 않게 했다. 파일을 받지 않고 바로 그려 연결이 없을 때도 보이고, 꾸밈이라 화면 낭독기는 읽지 않는다.
+- 파일: src/components/common/CatFace.js·.css(새), src/components/common/ErrorBoundary.js·.css, src/components/App/App.js·.css·PrivacyCurtain.js·.css, src/components/TransactionList/TransactionList.js·.css·FirstEntryGuide.js, src/components/AccountManagement/AccountManagement.js, src/components/CardStatement/CardStatementModal.js·.css, src/components/Onboarding/Onboarding.js, AGENTS.md, 테스트(CatFace(새)·App.problemReport·App.onboarding·App.display·FilterSearch·CardStatementModal)

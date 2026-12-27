@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { APP_NAME } from '../../../config';
 import { buildJoinLink } from '../../../services/ledgers';
 import { copyText } from '../../common/copyText';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const INVITE_MESSAGE = '지금 가계부를 함께 쓰자고 초대했어요. 함께 보낸 참여 링크를 눌러 같은 Microsoft 계정으로 로그인하면 열려요.';
+const INVITE_MESSAGE = `${APP_NAME} 가계부를 함께 쓰자고 초대했어요. 함께 보낸 참여 링크를 눌러 같은 Microsoft 계정으로 로그인하면 열려요.`;
 
 /**
  * 설정 › 데이터 › 다른 계정과 함께 쓰기 (ROADMAP M-2, 1단계 Microsoft 개인 계정)

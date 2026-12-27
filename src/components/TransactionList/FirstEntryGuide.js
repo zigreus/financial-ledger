@@ -1,4 +1,5 @@
 import React from 'react';
+import CatFace from '../common/CatFace';
 
 /** 받침이 있으면 '을', 없으면 '를' (한글이 아니면 '을(를)') */
 export function objectParticle(word) {
@@ -17,6 +18,7 @@ export default function FirstEntryGuide({ blank, missing = [], onOpenOnboarding,
   if (blank) {
     return (
       <div className="first-entry">
+        <CatFace mood="oh" />
         <h3>새 가계부예요</h3>
         <p className="first-entry-lead">카테고리와 결제수단이 있어야 거래를 입력할 수 있어요. 살림에 맞는 기본값을 골라 시작하세요.</p>
         <button className="btn-primary" onClick={onOpenOnboarding}>기본 카테고리·결제수단 넣기</button>
@@ -30,6 +32,7 @@ export default function FirstEntryGuide({ blank, missing = [], onOpenOnboarding,
   const missingText = missing.join('·');
   return (
     <div className="first-entry">
+      <CatFace mood="oh" />
       <h3>첫 거래를 입력해 볼까요?</h3>
       <ol className="first-entry-steps">
         <li>

@@ -13,7 +13,8 @@
 }
 
 .header-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.header-logo { width: 32px; height: 32px; }
+/* 고양이의 흰 몸이 아이콘 아래 끝까지 이어져, 흰 바탕에서도 네모가 닫혀 보이게 옅은 테두리 (I-078) */
+.header-logo { width: 32px; height: 32px; border-radius: 22.3%; box-shadow: 0 0 0 1px var(--border); flex-shrink: 0; }
 /* 한 줄로 — 고정 높이(56px) 머리글을 넘지 않게, 크게 고를수록 1.15배까지만 (U-1) */
 .header-title { font-size: calc(20px * min(var(--fs), 1.15)); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }

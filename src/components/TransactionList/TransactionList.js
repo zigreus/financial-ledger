@@ -16,6 +16,7 @@ import {
 import './TransactionList.css';
 import ModalOverlay from '../common/ModalOverlay';
 import AmountInput from '../common/AmountInput';
+import CatFace from '../common/CatFace';
 import { categoryColor, categoryColorAlpha } from '../common/categoryColor';
 import { currentYearMonth, todayStr as todayDateStr } from '../../services/dateUtils';
 import { useDbSnapshot } from '../../hooks/useDbSnapshot';
@@ -506,6 +507,7 @@ function TransactionList({ db, dataVersion = 0, goTodayKey, onAdd, onEdit, onCop
       ) : transactions.length === 0 ? (
         // 조건에 맞는 거래가 없다 — "올해 ○○ 총 얼마"의 답이 0원인 경우도 여기
         <div className="empty-state">
+          <CatFace mood="tilt" />
           <p>조건에 맞는 거래가 없습니다 (0건 · 0원)</p>
           <p className="empty-state-sub">{filterText}</p>
           <button className="btn-secondary" onClick={clearFilters}>조건 모두 풀기</button>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<clipPath id="r"><rect width="512" height="512" rx="114"/></clipPath>
+<g clip-path="url(#r)">
+<rect width="512" height="512" fill="#A8D5FF"/>
+<path fill="#fff" d="M76 407C76 340 81 280 93 218C98 191 122 184 143 198L211 244Q256 234 301 244L369 198C390 184 414 191 419 218C431 280 436 340 436 407V512H76Z"/>
+<path fill="#20242F" d="M76.2 387.1C77.1 328 82.2 273.8 93 218C98 191 122 184 143 198L211 244Q256 234 301 244L369 198C390 184 414 191 419 218C429.8 273.8 434.9 328 435.8 387.1C399.8 404 336 394 302 356C288 322 268 286 256 256C244 286 224 322 210 356C176 394 112.2 404 76.2 387.1Z"/>
+<ellipse cx="173" cy="328" rx="37" ry="40" fill="#B9DB6A"/>
+<ellipse cx="173" cy="328" rx="26" ry="30" fill="#20242F"/>
+<circle cx="181" cy="316" r="11" fill="#fff"/>
+<circle cx="164" cy="342" r="5" fill="#fff"/>
+<ellipse cx="339" cy="328" rx="37" ry="40" fill="#B9DB6A"/>
+<ellipse cx="339" cy="328" rx="26" ry="30" fill="#20242F"/>
+<circle cx="347" cy="316" r="11" fill="#fff"/>
+<circle cx="330" cy="342" r="5" fill="#fff"/>
+<path transform="translate(256 370) scale(1.2)" d="M-13 -7H13L0 8Z" fill="#F58FA3" stroke="#F58FA3" stroke-width="8" stroke-linejoin="round"/>
+<ellipse cx="256" cy="434" rx="29" ry="36" fill="#C9485F"/>
+<path d="M228.16 444.08A29 36 0 0 0 283.84 444.08Q256 424.28 228.16 444.08Z" fill="#FF9FAF"/>
+</g>
+</svg>

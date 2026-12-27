@@ -1,23 +1,12 @@
 {
   "id": "/",
-  "short_name": "지금 가계부",
-  "name": "지금 가계부",
+  "short_name": "오냥",
+  "name": "오냥",
   "icons": [
-    {
-      "src": "favicon_b2.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
-    },
-    {
-      "src": "logo192_b2.png",
-      "type": "image/png",
-      "sizes": "192x192"
-    },
-    {
-      "src": "logo512_b2.png",
-      "type": "image/png",
-      "sizes": "512x512"
-    }
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "/icon-maskable-192.png", "type": "image/png", "sizes": "192x192", "purpose": "maskable" },
+    { "src": "/icon-maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
   ],
   "start_url": "/",
   "scope": "/",
@@ -30,21 +19,21 @@
       "short_name": "거래 입력",
       "description": "새 거래 입력 창을 엽니다",
       "url": "/?action=add",
-      "icons": [{ "src": "logo192_b2.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "AI 입력",
       "short_name": "AI 입력",
       "description": "사진·카드 문자·말로 바로 입력합니다",
       "url": "/?action=ai",
-      "icons": [{ "src": "logo192_b2.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "캘린더",
       "short_name": "캘린더",
       "description": "일정 달력을 바로 엽니다",
       "url": "/?action=calendar",
-      "icons": [{ "src": "logo192_b2.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ],
   "share_target": {

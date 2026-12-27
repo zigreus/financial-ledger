@@ -1,5 +1,5 @@
 import React from 'react';
-import { CONTACT_EMAIL, OPERATOR_NAME, PRIVACY_URL, TERMS_URL } from '../../../config';
+import { APP_NAME, CONTACT_EMAIL, OPERATOR_NAME, PRIVACY_URL, TERMS_URL } from '../../../config';
 import { appVersion } from '../../../services/errorLog';
 import { currentDriveName } from '../../../services/storage/driveName';
 import ProblemReport from '../../common/ProblemReport';
@@ -15,7 +15,7 @@ export default function AboutSection() {
     <div className="about-section">
       <DisplaySettings />
       <div className="about-block">
-        <div className="about-title">지금 가계부</div>
+        <div className="about-title">{APP_NAME}</div>
         <dl className="about-facts">
           <div><dt>버전</dt><dd>{appVersion()}</dd></div>
           <div><dt>운영</dt><dd>{OPERATOR_NAME}</dd></div>
