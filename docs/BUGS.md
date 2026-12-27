@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-107, I-080
+다음 번호: B-107, I-081
 
 ## 요약표
 
@@ -201,6 +201,7 @@
 | I-077 | ✅ | - | AI 명령 | "대중교통 몇 번 탔어?"에 답하지 못하고, 조회 결과도 '3건 · 순지출 4,400원'처럼 기계적으로만 보임 |
 | I-078 | ✅ | - | 화면 | 앱 아이콘이 'B2' 글자이고 이름이 '지금 가계부'라 밖에서 앱을 열 때 그럴싸하지 않음 |
 | I-079 | ✅ | - | 화면 | 아이콘에만 고양이가 있고 앱 안의 기다림·빈 화면·오류 화면은 글뿐이라 밋밋함 |
+| I-080 | ✅ | - | 화면 | 앱을 열 때 뜨는 시작 화면과 로그인 화면이 옛 진한 파랑이라 새 고양이 아이콘과 따로 놈 |
 
 
 ## 상세
@@ -1814,3 +1815,12 @@
 - 원인: 앱 안에서 쓸 그림이 없었다.
 - 해결: 아이콘과 같은 고양이의 표정 다섯 가지를 상황에 맞춰 보인다 — 놀란 오!(첫 거래 안내), ㅅ 입술로 활짝(가계부를 불러오는 중, 가계부 시작하기, 카드 대조가 모두 맞음), 일자 눈에 다문 ㅅ 입술(카드 내역을 읽는 동안·계좌 없음·화면 가리개 — 🔒 대신), 갸웃(조건에 맞는 거래 없음), 동그란 눈에 꾹 다문 입(불러오지 못함·화면 오류). 눈동자는 실제 고양이처럼 평온할 때만 일자로 가늘다. 카드 대조에서 읽지 못해 뺀 건이 있으면 웃는 고양이 없이 '읽은 카드 내역은 가계부와 맞습니다'로 적고, 불러오는 화면의 긴 글은 가운데로 맞추고 화면 가장자리에 붙지 않게 했다. 파일을 받지 않고 바로 그려 연결이 없을 때도 보이고, 꾸밈이라 화면 낭독기는 읽지 않는다.
 - 파일: src/components/common/CatFace.js·.css(새), src/components/common/ErrorBoundary.js·.css, src/components/App/App.js·.css·PrivacyCurtain.js·.css, src/components/TransactionList/TransactionList.js·.css·FirstEntryGuide.js, src/components/AccountManagement/AccountManagement.js, src/components/CardStatement/CardStatementModal.js·.css, src/components/Onboarding/Onboarding.js, AGENTS.md, 테스트(CatFace(새)·App.problemReport·App.onboarding·App.display·FilterSearch·CardStatementModal)
+
+### I-080 앱을 열 때 뜨는 시작 화면과 로그인 화면이 옛 진한 파랑이라 새 고양이 아이콘과 따로 놈
+- 상태: ✅ 해결 (2026-12-27)
+- 심각도: -
+- 영역: 화면
+- 문제: 아이콘은 연한 하늘색 고양이로 바뀌었는데, 홈 화면 앱을 열 때 잠깐 뜨는 시작 화면과 로그인 화면은 옛 진한 파랑이었다(사용자 요청).
+- 원인: 시작 화면 색은 manifest의 background_color·theme_color(#2563EB), 로그인 화면은 LoginPage.css의 진한 파랑 그라데이션에 따로 적혀 있어 아이콘을 바꿀 때 빠졌다.
+- 해결: 시작 화면·위쪽 막대·로그인 화면을 모두 아이콘 바탕과 같은 하늘색(#A8D5FF)으로 맞추고(시작 화면에서는 고양이만 떠 보인다), 로그인 화면은 색 토큰(--c-sky-300)으로 바꿔 어두운 테마에서는 짙은 남색으로 보인다. 색이 서로 달라지면 appIcons 테스트가 알린다. 시작 화면 색은 휴대폰이 정해 어두운 테마를 따라가지 못한다.
+- 파일: public/manifest.json, index.html, src/index.css, src/components/LoginPage/LoginPage.css, AGENTS.md, 테스트(appIcons)

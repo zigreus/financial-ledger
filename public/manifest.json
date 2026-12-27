@@ -11,8 +11,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#2563EB",
-  "background_color": "#2563EB",
+  "theme_color": "#A8D5FF",
+  "background_color": "#A8D5FF",
   "shortcuts": [
     {
       "name": "거래 입력",

@@ -4,7 +4,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #1E3A5F 0%, #2563EB 100%);
+  background: var(--c-sky-300); /* 앱 아이콘 바탕과 같은 하늘색 — 시작 화면(manifest)에서 이어지게 (I-080) */
   padding: 24px;
 }
 

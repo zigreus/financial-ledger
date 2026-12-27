@@ -28,6 +28,14 @@ test('서비스 워커가 두는 아이콘은 모두 있고, manifest·index.htm
   expect(kept).toEqual(expect.arrayContaining([...linked, ...manifest.icons.map(i => i.src)]));
 });
 
+test('시작 화면·위쪽 막대·로그인 화면의 바탕은 아이콘과 같은 하늘색 (I-080)', () => {
+  const sky = read('public', 'icon.svg').match(/<rect width="512" height="512" fill="(#[0-9A-F]{6})"/)[1];
+  expect([manifest.background_color, manifest.theme_color]).toEqual([sky, sky]);
+  expect(read('index.html')).toContain(`<meta name="theme-color" content="${sky}" />`);
+  expect(read('src', 'index.css').match(/--c-sky-300: (#[0-9A-F]{6});/)[1]).toBe(sky);
+  expect(read('src', 'components', 'LoginPage', 'LoginPage.css')).toMatch(/\.login-page \{[^}]*background: var\(--c-sky-300\);/);
+});
+
 test('앱 이름이 화면(config)·manifest·index.html·정적 페이지에서 같다', () => {
   expect([manifest.name, manifest.short_name]).toEqual([APP_NAME, APP_NAME]);
   expect(read('index.html')).toContain(`<title>${manifest.name}</title>`);
