@@ -276,6 +276,37 @@ describe('묻는 말에 답하기 (I-077)', () => {
   });
 });
 
+describe('질문은 가계부에 물어보기로 넘긴다 (I-082)', () => {
+  const ASK = { type: 'ask', summary: '지난달과 견주기' };
+  const QUERY = { type: 'tx_query', summary: '', target: { category: '식비' } };
+
+  test('넘길 수 있을 때만 할 일 목록과 지시문에 ask가 들어간다', async () => {
+    const db = makeDb();
+    analyzeWithAI.mockResolvedValue({ actions: [ASK], entries: [], reply: '' });
+    await parseCommand({ db, ai: {}, text: '지난달이랑 견줘 봐', today: TODAY, canAsk: true });
+    await parseCommand({ db, ai: {}, text: '지난달이랑 견줘 봐', today: TODAY });
+    const [on, off] = analyzeWithAI.mock.calls.slice(-2).map(c => c[0]);
+    const types = c => c.schema.properties.actions.items.properties.type.description;
+    expect(on.prompt).toContain('- ask: ');
+    expect(types(on).split(' | ')).toContain('ask');
+    expect(off.prompt).not.toContain('- ask: ');
+    expect(types(off).split(' | ')).not.toContain('ask');
+  });
+
+  test('질문만 했으면 ask로 알리고, 다른 할 일·새 거래와 섞였으면 그 줄만 막는다', () => {
+    const db = makeDb();
+    expect(buildPlan(db, { actions: [ASK, ASK], entries: [] }, TODAY)).toMatchObject({ ask: true, steps: [], auto: false });
+    const mixed = buildPlan(db, { actions: [QUERY, ASK], entries: [] }, TODAY);
+    expect(mixed.ask).toBeFalsy();
+    expect(mixed.auto).toBe(false);
+    expect(mixed.steps.map(st => st.ok)).toEqual([true, false]);
+    expect(mixed.steps[1]).toMatchObject({ title: '지난달과 견주기', error: '이 질문은 따로 한 번 더 물어봐 주세요' });
+    const withEntry = buildPlan(db, { actions: [ASK], entries: [{ detail: '김밥', amount: 3000 }] }, TODAY);
+    expect(withEntry.ask).toBeFalsy();
+    expect(withEntry.steps).toHaveLength(2);
+  });
+});
+
 describe('정기지출', () => {
   const netflix = db => addRecurringTransaction(db, { payment_method: '신한카드', budget_category: '생활', sub_category: '구독', detail: '넷플릭스', amount: 13500, day_of_month: 5 });
 

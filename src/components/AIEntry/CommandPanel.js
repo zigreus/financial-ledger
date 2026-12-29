@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { activeAI, PROVIDERS } from '../../services/aiClient';
 import { parseCommand, buildPlan, isRunnable } from '../../services/aiCommand';
+import { looksLikeQuestion } from '../../services/askAI';
 import './AIEntry.css';
 
 // 설정 화면에서 고칠 수 있는 오류 (키·모델·한도·크레딧)
@@ -12,9 +13,12 @@ const SETTINGS_KINDS = new Set(['auth', 'model', 'quota', 'billing', 'unsupporte
  *  - 되돌리기 쉬운 것(조회·화면·설정·목록 추가)만이면 바로 한다(onRun — 알림에 '되돌리기'). 조회 결과가 있으면 보여 준다
  *  - 거래·정기지출을 고치거나 지우는 것은 맞는 거래를 보여 주고 '실행'을 누르면 한다
  * onRun(steps, { close }) → { error } | 결과 — App이 실행하고(그 순간의 DB) 알림·되돌리기·화면 이동을 맡는다.
+ * onAsk(글)이 있으면 질문은 가계부에 물어보기(AskPanel, I-082)로 넘긴다. 없으면(허용하지 않았거나 거기서 넘어온 글) 조건으로 이 기기에서 찾아 답한다.
+ * onEnableAsk가 있으면(기록 찾아보기를 꺼 둔 기기) 질문의 결과 아래에 켜는 길을 보인다.
+ * rewritten이면(물어보기에서 "그거 지워 줘"를 AI가 풀어 쓴 글) 사용자가 한 말 그대로가 아니므로 되돌리기 쉬운 것도 바로 하지 않고 확인받는다.
  * AI 응답을 기다리는 사이 DB가 바뀔 수 있어(다른 기기와 합침) 계획은 응답이 온 뒤의 DB(dbRef)로 만든다.
  */
-export default function CommandPanel({ db, text, onRun, onAddOnly, onBack, onClose, onSetup }) {
+export default function CommandPanel({ db, text, rewritten = false, onRun, onAddOnly, onAsk, onEnableAsk, onBack, onClose, onSetup }) {
   const [phase, setPhase] = useState('analyzing'); // analyzing | plan | done | ask | error
   const [plan, setPlan] = useState(null);
   const [checked, setChecked] = useState([]);
@@ -46,20 +50,21 @@ export default function CommandPanel({ db, text, onRun, onAddOnly, onBack, onClo
     (async () => {
       try {
         const parsed = await parseCommand({
-          db: dbRef.current, ai, text, signal: controller.signal,
+          db: dbRef.current, ai, text, signal: controller.signal, canAsk: !!onAsk,
           onProgress: (msg, info) => { if (!controller.signal.aborted && !info?.modelUsed) setProgress(msg); },
         });
         if (controller.signal.aborted) return;
         planDbRef.current = dbRef.current;
         const next = buildPlan(dbRef.current, parsed);
         if (next.addOnly) { onAddOnly(); return; }
+        if (next.ask && onAsk) { onAsk(text); return; }
         if (!next.steps.length) {
           setMessage(next.reply);
           setPhase('ask');
           return;
         }
         const hasQuery = next.steps.some(x => x.kind === 'tx_query');
-        if (next.auto) {
+        if (next.auto && !(rewritten && next.steps.some(isRunnable))) {
           // 바로 한다 — 조회 결과가 있으면 이 화면에 남아 보여 준다
           const runnable = next.steps.filter(isRunnable);
           if (runnable.length && !run(next.steps, { close: !hasQuery })) return;
@@ -115,12 +120,19 @@ export default function CommandPanel({ db, text, onRun, onAddOnly, onBack, onClo
     );
   }
 
+  const enableAsk = onEnableAsk && looksLikeQuestion(text) && (
+    <button type="button" className="rs-btn-link ask-enable" onClick={() => onEnableAsk(text)}>
+      AI가 기록을 찾아보고 답하게 하기
+    </button>
+  );
+
   if (phase === 'ask' || phase === 'error') {
     return (
       <div className="rs-box">
         <div className="rs-setup-title">AI 입력</div>
         <div className="cmd-said">“{text}”</div>
         <div className={phase === 'ask' ? 'quick-reason' : 'rs-error-text'}>{message}</div>
+        {!settingsError && enableAsk}
         <div className="rs-actions">
           <button type="button" className="rs-btn-secondary" onClick={onClose}>닫기</button>
           {settingsError && <button type="button" className="rs-btn-secondary" onClick={onSetup}>AI 설정</button>}
@@ -136,6 +148,7 @@ export default function CommandPanel({ db, text, onRun, onAddOnly, onBack, onClo
     <div className="rs-box">
       <div className="rs-setup-title">{done ? '찾아봤어요' : '이렇게 할게요'}</div>
       <div className="cmd-said">“{text}”</div>
+      {rewritten && !done && <div className="quick-reason">앞에서 나눈 말을 보고 AI가 풀어 쓴 부탁이에요 — 맞는지 확인해 주세요</div>}
       <ul className="cmd-steps">
         {plan.steps.map((st, i) => {
           const selectable = !done && isRunnable(st);
@@ -165,6 +178,7 @@ export default function CommandPanel({ db, text, onRun, onAddOnly, onBack, onClo
         })}
       </ul>
       {plan.reply && <div className="quick-reason">{plan.reply}</div>}
+      {enableAsk}
       <div className="rs-actions">
         <button type="button" className="rs-btn-secondary" onClick={onClose}>닫기</button>
         <button type="button" className="rs-btn-secondary" onClick={onBack}>고쳐 쓰기</button>

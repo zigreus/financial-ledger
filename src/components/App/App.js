@@ -37,6 +37,7 @@ import { isOnboardingPostponed, postponeOnboarding } from '../../services/onboar
 import { useDbSnapshot } from '../../hooks/useDbSnapshot';
 import { useTopToast } from '../../hooks/useTopToast';
 import { clearAIDraft, setAIDraftAccount } from '../../services/aiDraft';
+import { clearAskAccess, setAskAccount } from '../../services/askAccess';
 import { clearSharedItems, readLaunchAction, takeSharedItems } from '../../services/shareInbox';
 import { recordError } from '../../services/errorLog';
 import ProblemReport from '../common/lazyProblemReport';
@@ -269,6 +270,7 @@ function App() {
   useEffect(() => {
     setAISyncAccount(isAuthenticated ? storage : null);
     setAIDraftAccount(isAuthenticated ? storage?.accountKey : ''); // AI 입력의 남은 글도 이 계정에 묶는다 (I-023)
+    setAskAccount(isAuthenticated ? storage?.accountKey : '');     // 기록을 찾아보게 허용한 것도 (I-082)
     if (!isAuthenticated) aiSyncedRef.current = false;
   }, [isAuthenticated, storage]);
 
@@ -873,6 +875,7 @@ function App() {
         if (window.confirm(`이 기기에 저장된 AI API 키도 지울까요?\n(${note})`)) clearAIKeys();
       }
       clearAIDraft(); // AI 입력에 쓰다 남은 글은 이 계정의 것 — 다음에 로그인하는 사람에게 보이지 않게
+      clearAskAccess(); // AI가 기록을 찾아보게 허용한 것도 이 계정의 가계부에 대한 것 — 다음 사람에게는 다시 묻는다 (I-082)
       // 공유로 받아 두고 아직 꺼내지 않은 사진·글과 이 기기의 가계부 사본도 지운다 (B-004, I-024) — 로그인 화면으로
       // 넘어가며 문서가 내려가면 지우기가 끊길 수 있어 잠깐(최대 3초) 기다린다
       const clearing = Promise.all([clearSharedItems(), resetForLogout()]);

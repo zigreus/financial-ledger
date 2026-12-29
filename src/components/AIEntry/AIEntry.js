@@ -10,7 +10,10 @@ import ReceiptPanel from './ReceiptPanel';
 import TextPanel from './TextPanel';
 import SmsPanel from './SmsPanel';
 import CommandPanel from './CommandPanel';
+import AskPanel from './AskPanel';
 import { looksLikeCommand } from '../../services/aiCommand';
+import { looksLikeQuestion } from '../../services/askAI';
+import { askAccess, denyAsk } from '../../services/askAccess';
 import { usePasteImages } from '../../hooks/usePasteImages';
 import { canReadClipboardImages, readClipboardImages, pasteShortcut, isImageSideText } from '../../services/clipboardImage';
 import { MAX_PHOTOS } from '../../services/imageUtils';
@@ -21,7 +24,7 @@ const hasFinePointer = () => {
   try { return !!window.matchMedia && window.matchMedia('(pointer: fine)').matches; } catch (e) { return false; }
 };
 
-const QUICK_EXAMPLE = '예) 어제 점심 김치찌개 9천원 현금 / 방금 넣은 거 지워 줘 / 넷플릭스 정기지출 17000원으로 / 이번 달 외식 얼마 썼어?';
+const QUICK_EXAMPLE = '예) 어제 점심 김치찌개 9천원 현금 / 방금 넣은 거 지워 줘 / 넷플릭스 정기지출 17000원으로 / 지난달보다 많이 쓴 게 뭐야?';
 
 /**
  * 거래 폼 위의 AI 입력 (I-022) — 사진·카드 문자·말을 한 곳에 넣으면 알아서 읽는다.
@@ -34,6 +37,7 @@ const QUICK_EXAMPLE = '예) 어제 점심 김치찌개 9천원 현금 / 방금 �
  * 폼을 채우기만 하거나(onApply — 한 건의 '이대로 채우기'), 확인한 것을 바로 반영한다(onBulkAdd(rows, { deleteIds, updates }) —
  * 한 건의 '이대로 넣기'(I-066)·여러 건 추가, updates는 사진 목록의 '수정 권장'으로 금액·날짜를 고칠 거래, I-065).
  * 거래 추가가 아닌 말(지워·고쳐·정기지출·예산·설정·얼마 썼어 등)은 AI 명령으로 읽는다(I-051, CommandPanel → onCommand).
+ * 질문은 AI가 기록을 찾아보고 답한다(I-082, AskPanel) — 처음 한 번 허용을 받고, 허용하지 않은 기기는 AI 명령의 조회로 이 기기에서만 찾는다.
  * onExit가 있으면(AI 창) 사용자가 닫을 때 창도 닫는다.
  * resetKey가 바뀌면(연속 입력으로 다음 거래로 넘어가면) 처음 상태로 돌아간다.
  * 말로 입력 중에 AI 설정을 열면 그 화면을 숨겨 둔 채 살려 두어, 설정을 마치거나 취소하면 하던 대화로 돌아간다.
@@ -43,7 +47,7 @@ const QUICK_EXAMPLE = '예) 어제 점심 김치찌개 9천원 현금 / 방금 �
  * 사진 화면에서 AI 설정을 열면 그 화면을 숨겨 둔 채 살려 두어, 설정을 마치거나 취소하면 읽은 결과로 돌아간다.
  */
 export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickAdd, onCommand, onExit, resetKey }) {
-  const [mode, setMode] = useState('idle'); // idle | quick | setup | receipt | text | sms | command
+  const [mode, setMode] = useState('idle'); // idle | quick | setup | receipt | text | sms | command | ask
   const [pending, setPending] = useState(null); // 설정을 마치면 이어서 할 일
   const [files, setFiles] = useState(null); // 읽을 사진들 (여러 장 가능)
   const [photoNotes, setPhotoNotes] = useState([]); // 사진과 함께 보낼 설명 — AI 입력 상자에 먼저 쓴 글·공유받은 글 (I-063)
@@ -70,6 +74,11 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
   const [smsInit, setSmsInit] = useState(null);     // 카드 문자로 읽고 남은 확인거리
   const [cmdText, setCmdText] = useState('');       // AI 명령으로 읽는 글 (I-051)
   const [cmdKey, setCmdKey] = useState(0);          // 새 글마다 명령 화면을 새로 연다
+  // 물어보기에서 넘어온 명령인지(I-082) — fromAsk: 다시 물어보기로 보내지 않는다(오가며 맴돌지 않게),
+  // keepAsk: 나눈 말로 돌아갈 수 있게 물어보기 화면을 숨겨 둔다, rewritten: AI가 풀어 쓴 글이라 꼭 확인받는다
+  const [cmdFrom, setCmdFrom] = useState({});
+  const [askText, setAskText] = useState('');       // 가계부에 묻는 글 (I-082)
+  const [askKey, setAskKey] = useState(0);          // 새 질문마다 물어보기 화면을 새로 연다
   // 카드 문자에서 바로 넣은 묶음 — '다시 붙여넣기'로 오가도 되돌릴 수 있게 입력 창을 닫을 때까지 지킨다
   const { batches: smsBatches, add: addSmsBatch, undoAll: undoSmsBatches, reset: resetSmsBatches } = useQuickBatches();
   const fileRef = useRef(null);
@@ -317,6 +326,10 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
     }
     // 거래 추가가 아닌 일을 시키는 말이면 AI 명령으로 (I-051) — 새 거래만 있었으면 명령 화면이 말로 입력으로 넘긴다
     const commandable = !!onCommand && !cardLike && !resuming;
+    if (commandable && looksLikeQuestion(text)) {
+      if (askAccess() === 'off') startCommand(text); else startAsk(text);
+      return;
+    }
     if (commandable && looksLikeCommand(text)) {
       startCommand(text);
       return;
@@ -325,9 +338,18 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
     startText(text, { auto: !cardLike && !resuming, fromSaved: resuming, toCommand: commandable });
   };
 
-  /** AI 명령으로 읽는다 (I-051) */
-  const startCommand = (text) => {
+  /** 가계부에 묻는다 (I-082) — 허용을 받는 것은 그 화면이 한다 */
+  const startAsk = (text) => {
+    setAskText(text);
+    setAskKey(k => k + 1);
+    if (!activeAI()) { needSetup('ask'); return; }
+    setMode('ask');
+  };
+
+  /** AI 명령으로 읽는다 (I-051) — from: 물어보기에서 넘어온 글이면 { fromAsk, keepAsk, rewritten } */
+  const startCommand = (text, from = {}) => {
     setCmdText(text);
+    setCmdFrom(from);
     setCmdKey(k => k + 1);
     if (!activeAI()) { needSetup('command'); return; }
     setMode('command');
@@ -357,6 +379,7 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
     else if (next === 'receipt-panel') setMode('receipt');
     else if (next === 'text' || next === 'quick-text') openText();
     else if (next === 'command') setMode('command');
+    else if (next === 'ask' || next === 'ask-panel') setMode('ask');
     else setMode('idle');
   };
 
@@ -365,8 +388,10 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
     setPending(null);
     waitingFileRef.current = null;
     // 말로 입력 중에 연 설정이면 하던 대화로, AI 입력 상자에서 왔으면(📷 포함) 쓰던 글로, 사진 화면에서 왔으면 그 화면으로 돌아간다
-    if (next === 'quick-text' || next === 'command' || next === 'receipt') setMode('quick');
+    if (next === 'command' && cmdFrom.keepAsk) setMode('ask');
+    else if (next === 'quick-text' || next === 'command' || next === 'ask' || next === 'receipt') setMode('quick');
     else if (next === 'receipt-panel') setMode('receipt');
+    else if (next === 'ask-panel') setMode('ask');
     else setMode(next === 'text' && textAlive ? 'text' : 'idle');
   };
 
@@ -404,8 +429,8 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
         <div className="tp-hint">
           말하듯 적거나 카드 문자를 붙여넣거나 영수증·카드 이용내역 사진을 올리세요(여러 장도 한 번에 돼요). 늘 넣던 가게는 바로 추가하고, 처음 보는 건 확인을 받아요.
           {' 사진에 없는 것(나눠 냈는지 등)은 먼저 적고 사진을 올리면 함께 읽어요.'}
-          {onCommand && ' 거래 고치기·지우기, 정기지출·예산·카테고리·결제수단·일정·계좌·즐겨찾기·할인·설정 바꾸기, "얼마 썼어?"·"몇 번 갔어?" 같은 질문도 말하면 알아서 해요.'}
-          카드 문자는 AI 키 없이도 읽어요.
+          {onCommand && ' 거래 고치기·지우기, 정기지출·예산·카테고리·결제수단·일정·계좌·즐겨찾기·할인·설정 바꾸기도 말하면 알아서 하고, 가계부에 대해 무엇이든 물으면 기록을 찾아보고 답해요.'}
+          {' '}카드 문자는 AI 키 없이도 읽어요.
         </div>
         {restored && quickText.trim() === restored.trim() && (
           <div className="quick-reason">앱이 닫히기 전에 정리하던 글이에요 — 이번에는 바로 넣지 않고 모두 확인을 받아요</div>
@@ -451,13 +476,19 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
         key={cmdKey}
         db={db}
         text={cmdText}
+        rewritten={!!cmdFrom.rewritten}
         onRun={onCommand}
-        onAddOnly={() => startText(cmdText, { auto: true, fromSaved: false })}
-        onBack={() => setMode('quick')}
+        // AI가 풀어 쓴 글은 늘 넣던 거래여도 바로 넣지 않고 확인받는다
+        onAddOnly={() => startText(cmdText, { auto: !cmdFrom.rewritten, fromSaved: false })}
+        onAsk={!cmdFrom.fromAsk && askAccess() !== 'off' ? startAsk : undefined}
+        onEnableAsk={!cmdFrom.fromAsk && askAccess() === 'off' ? startAsk : undefined}
+        onBack={() => setMode(cmdFrom.keepAsk ? 'ask' : 'quick')}
         onClose={closePanel}
         onSetup={() => needSetup('command')}
       />
     );
+  } else if (mode === 'ask') {
+    body = null; // 아래 askPanel이 보인다
   } else if (mode === 'text') {
     body = null; // 아래 textPanel이 보인다
   } else {
@@ -518,6 +549,25 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
     </div>
   );
 
+  // 물어보기 화면 — AI 설정(ask-panel)이나 이어서 부탁한 AI 명령(keepAsk)에 다녀오는 동안은 숨겨 둔 채 살려 두어 나눈 말을 잃지 않는다 (I-082)
+  const askAlive = mode === 'ask' || (mode === 'setup' && pending === 'ask-panel')
+    || (!!cmdFrom.keepAsk && (mode === 'command' || (mode === 'setup' && pending === 'command')));
+  const askPanel = askAlive && (
+    <div hidden={mode !== 'ask'}>
+      <AskPanel
+        key={askKey}
+        db={db}
+        text={askText}
+        onHandOver={(t, { keep, rewritten }) => startCommand(t, { fromAsk: true, keepAsk: keep, rewritten })}
+        // 이어 물은 말에서 허용하지 않았으면 '고쳐 쓰기'가 그 말로 돌아가게
+        onDecline={t => { denyAsk(); setQuickText(t); startCommand(t); }}
+        onBack={() => setMode('quick')}
+        onClose={closePanel}
+        onSetup={() => needSetup('ask-panel')}
+      />
+    </div>
+  );
+
   const textPanel = textAlive && (
     <div hidden={mode !== 'text'}>
       <TextPanel
@@ -547,6 +597,7 @@ export default function AIEntry({ db, start = null, onApply, onBulkAdd, onQuickA
       <input ref={fileRef} type="file" accept="image/*" multiple onChange={onFile} style={{ display: 'none' }} />
       {body}
       {receiptPanel}
+      {askPanel}
       {textPanel}
     </>
   );

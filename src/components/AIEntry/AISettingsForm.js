@@ -429,6 +429,7 @@ export default function AISettingsForm({ onSaved, onCancel, compact = false }) {
         영수증 사진과 함께 <b>결제수단·카테고리 목록</b>과 <b>최근 세부내역 입력 습관</b>(가게 이름·분류·횟수)이
         선택한 AI(예비 AI를 정했으면 고른 AI가 안 될 때 그 AI에도)로 전송됩니다. API 키는 가계부 파일과 따로, 로그인한 계정의 {currentDriveName()} 설정 파일에 저장되어
         <b> 같은 계정으로 로그인한 휴대폰·PC에서는 다시 입력하지 않아도 됩니다.</b>
+        {' '}가계부에 대해 물을 때는 처음에 허락을 받은 뒤에만 질문에 필요한 기록을 보냅니다.
       </div>
 
       <div className="ai-actions">

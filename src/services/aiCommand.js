@@ -17,6 +17,9 @@
  *
  * 묻는 말(I-077): "대중교통 몇 번 탔어?"는 tx_query로 읽고, AI가 자리표시({count} 등)로 쓴 답 문장을 이 기기의 거래로 채워 보인다.
  * AI는 거래 내역을 모르므로 숫자를 직접 쓴 답은 받지 않는다(fillQueryAnswer) — 그때는 앱이 만든 문장으로 답한다.
+ *
+ * 무엇이든 묻기(I-082): 기록을 찾아보고 답하는 것은 askAI가 한다. canAsk면 질문은 할 일 'ask'로 돌려받아 buildPlan이 { ask: true }로 알리고
+ * 화면이 넘긴다. tx_query는 다른 할 일과 함께 물었을 때와, 기록을 AI에 보내지 않기로 한 기기에서 쓴다.
  */
 import { analyzeWithAI, AIError } from './aiClient';
 import {
@@ -104,6 +107,9 @@ export const ACTION_TYPES = [
   ...Object.keys(MORE_ACTIONS), 'open', 'unsupported',
 ];
 
+/** 질문만 한 글 — 이 모듈이 하지 않고 가계부에 물어보기(askAI)로 넘긴다 (I-082) */
+const ASK = 'ask';
+
 export const SCREENS = [
   { key: 'list', label: '거래내역' },
   { key: 'summary', label: '요약' },
@@ -149,7 +155,7 @@ const ENTRY_SCHEMA = {
   required: ['date', 'merchant', 'detail', 'amount', 'currency', 'krw_amount', 'payment_method', 'payment_mentioned', 'payment_said', 'category'],
 };
 
-const SCHEMA = {
+const commandSchema = types => ({
   type: 'object',
   properties: {
     actions: {
@@ -158,7 +164,7 @@ const SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          type: str(`할 일 종류: ${ACTION_TYPES.join(' | ')}`),
+          type: str(`할 일 종류: ${types.join(' | ')}`),
           summary: str('이 할 일을 한국어 한 문장으로 (예: "어제 스타벅스 거래를 지웁니다")'),
           target: {
             type: 'object',
@@ -232,7 +238,7 @@ const SCHEMA = {
     reply: str('할 일을 하나도 정할 수 없을 때 되묻거나 안내하는 한 문장, 정했으면 빈 문자열'),
   },
   required: ['actions', 'entries', 'reply'],
-};
+});
 
 const SYSTEM = [
   '당신은 한국 가계부 앱의 비서입니다.',
@@ -245,9 +251,10 @@ const recurringLabel = r => `${r.detail || r.sub_category || r.budget_category} 
 
 /**
  * AI에게 보낼 지시문 — 목록·입력 습관(말로 입력과 같은 범위)에 정기지출 이름·구성원·선택 기능, 일정·계좌(이름만)·즐겨찾기 이름·
- * 가계부 설정을 더한다. 거래 내역·잔액·금액은 보내지 않는다
+ * 가계부 설정을 더한다. 거래 내역·잔액·금액은 보내지 않는다.
+ * canAsk: 질문을 가계부에 물어보기로 넘길 수 있는지 (I-082)
  */
-export function buildCommandPrompt(db, text, today = todayStr()) {
+export function buildCommandPrompt(db, text, today = todayStr(), { canAsk = false } = {}) {
   const recurring = getRecurringTransactions(db);
   const members = getMemberNames(db);
   const lines = [
@@ -276,6 +283,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- tx_update: 거래 고치기 (target으로 찾고 changes에 바꿀 값 — 일정에 넣거나 빼기는 changes.event_id, 할인은 changes.discount)',
     '- tx_delete: 거래 지우기 (target으로 찾는다)',
     '- tx_query: 거래 찾아보기·묻기 ("이번 달 외식 얼마 썼어?", "대중교통 몇 번 탔어?", "스타벅스 마지막으로 언제 갔어?", "이번 달 제일 큰 지출 뭐야?") — target에 조건, answer에 자리표시로 쓴 답',
+    ...(canAsk ? ['- ask: 질문·분석·조언만 부탁한 글 — 앱이 기록을 찾아보고 따로 답한다 (다른 칸은 비운다)'] : []),
     '- recurring_add: 정기지출 새로 만들기 (changes에 detail·amount·category·payment_method·day_of_month·month_of_year)',
     '- recurring_update / recurring_delete: 정기지출 고치기·지우기 (target.recurring_id는 정기지출 목록의 번호)',
     '- goal: 월 목표금액 (changes.amount, setting.month — 비우면 늘 쓰는 목표, 없애려면 setting.value "해제")',
@@ -285,7 +293,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- add_category / add_sub_category / add_payment_method / add_member: 목록에 새 이름 (setting.name, 세부카테고리는 setting.parent)',
     ...Object.values(MORE_ACTIONS).map(h => h.help),
     '- open: 화면 열기 (setting.key 화면 키)',
-    '- unsupported: 앱이 할 수 없는 요청 — summary에 무엇을 못 하는지 (예: 순서 바꾸기, 여행 일행 정산, 가져오기·내보내기·백업, 공유, AI 키·AI 고르기(예비 AI 포함), 로그아웃은 화면에서)',
+    '- unsupported: 앱이 할 수 없는 요청 — summary에 무엇을 못 하는지 (예: 순서 바꾸기, 여행 일행 정산, 가져오기·내보내기·백업, 공유, AI 키·AI 고르기(예비 AI 포함)·가계부 질문에 AI가 답하기 켜고 끄기, 로그아웃은 화면에서)',
     '',
     '[규칙]',
     '- 새 지출을 기록하라는 말은 actions가 아니라 entries에 넣는다 (금액·결제수단을 몰라도 넣는다 — 계좌이체로 낸 돈도 지출이다). 계좌 내역에 입금·출금을 적어 달라고 콕 집어 말할 때만 account_tx_add.',
@@ -300,6 +308,7 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
     '- 날짜는 오늘 기준으로 계산한다: 어제, 지난주 금요일, 이번 달(1일~오늘), 지난달(그 달 1일~말일).',
     '- 일정 날짜도 오늘 기준으로 계산한다: 다음 주 토요일, 12월 24일부터 27일까지, "20일부터 2박 3일"(끝나는 날 22일). 해를 말하지 않은 날짜는 오늘 이후 가장 가까운 그 날짜. 날짜를 말하지 않았으면 비운다(날짜 미정 일정).',
     '- "방금 넣은 것"은 which=last_added, "가장 최근 스타벅스"는 which=latest, 여러 건이면 all.',
+    ...(canAsk ? ['- 묻기만 했으면(가계부에 대한 것이든 아니든) actions에 ask 하나만 넣는다. 다른 할 일과 함께 물었을 때만 아래의 tx_query를 쓰고, tx_query로 답할 수 없는 질문이면 그 할 일 옆에 ask를 따로 넣는다.'] : []),
     '- 가계부 기록에 대한 질문(얼마·몇 번·언제·며칠·평균·가장)은 tx_query로 답한다. 횟수는 가계부에 적힌 거래 건수로 센다. 얼마·몇 번처럼 모으는 질문에 기간이 없으면 이번 달, "마지막으로 언제"처럼 찾는 질문은 기간 없이.',
     '- tx_query의 answer는 사람에게 말하듯 자연스럽게, 질문에 바로 답하는 말로 쓴다. 거래 내역은 앱만 알므로 숫자·금액·날짜는 자리표시로만 쓴다 (예: "이번 달 대중교통은 {count}번 탔어요. 모두 {total} 썼어요.", "스타벅스는 {last}에 마지막으로 갔어요."). 자리표시에 없는 수(다른 기간과 견주기, 몇 배, 하루 평균)는 말하지 않는다.',
     '- 금액: 9천원=9000, 1만2천원=12000, 50만원=500000.',
@@ -315,11 +324,12 @@ export function buildCommandPrompt(db, text, today = todayStr()) {
  * 말한 글을 AI로 읽는다 — { actions, entries, reply } (모양을 바로잡은 것).
  * 할 일·새 거래가 하나도 없고 되묻는 말도 없으면 기본 질문을 reply로 둔다.
  */
-export async function parseCommand({ db, ai, text, signal, onProgress, today = todayStr() }) {
+export async function parseCommand({ db, ai, text, signal, onProgress, today = todayStr(), canAsk = false }) {
   const trimmed = String(text || '').trim();
   if (!trimmed) throw new AIError('할 일을 적어 주세요', 'parse');
   const raw = await analyzeWithAI({
-    ai, system: SYSTEM, prompt: buildCommandPrompt(db, trimmed, today), schema: SCHEMA,
+    ai, system: SYSTEM, prompt: buildCommandPrompt(db, trimmed, today, { canAsk }),
+    schema: commandSchema(canAsk ? [...ACTION_TYPES, ASK] : ACTION_TYPES),
     toolName: 'plan_actions', description: '사용자의 요청을 가계부 앱의 할 일 목록으로 정리한다', signal, onProgress,
   });
   const actions = (Array.isArray(raw?.actions) ? raw.actions : []).filter(a => a && typeof a === 'object').slice(0, 10);
@@ -970,6 +980,7 @@ export function planAction(db, a, today = todayStr(), ctx = {}) {
   const kind = ACTION_TYPES.includes(s(a?.type)) ? s(a.type) : 'unsupported';
   const summary = s(a?.summary).slice(0, 200);
   const base = { kind, summary, title: summary || '할 일', lines: [], warnings: [], ok: true, error: '', auto: AUTO_KINDS.has(kind), data: null };
+  if (s(a?.type) === ASK) return fail({ ...base, title: summary || '질문' }, '이 질문은 따로 한 번 더 물어봐 주세요');
   if (kind === 'unsupported') return fail({ ...base, title: summary || '할 수 없는 요청' }, '아직 말로는 할 수 없어요 — 해당 화면에서 직접 해 주세요');
   try {
     return PLANNERS[kind](db, a || {}, base, today, ctx);
@@ -991,7 +1002,8 @@ function planEntry(db, e, today, spokenText) {
 }
 
 /**
- * AI 결과 → 계획 { steps, reply, addOnly }.
+ * AI 결과 → 계획 { steps, reply, addOnly, ask }.
+ *  - ask: 질문만 했다 — 화면은 가계부에 물어보기(askAI)로 넘긴다 (I-082)
  *  - addOnly: 새 거래만 말했다 — 화면은 말로 입력(바로 넣기·되묻기가 있는 기존 흐름)으로 넘긴다
  *  - steps에는 할 일 단계와(할 일이 있으면) 새 거래 단계가 함께 있다
  *  - auto(계획): 모든 단계가 바로 해도 되는 것이고 막힌 단계가 없다
@@ -1000,6 +1012,9 @@ export function buildPlan(db, parsed, today = todayStr()) {
   const actions = parsed?.actions || [];
   const entries = parsed?.entries || [];
   if (!actions.length && entries.length) return { steps: [], reply: '', addOnly: true, auto: false };
+  if (actions.length && !entries.length && actions.every(a => s(a?.type) === ASK)) {
+    return { steps: [], reply: '이 질문에는 답하지 못했어요 — 다르게 물어봐 주세요', addOnly: false, ask: true, auto: false };
+  }
   const steps = actions.map(a => planAction(db, a, today, { text: typeof parsed?.text === 'string' ? parsed.text : '' }));
   // 한 문장에서 만든 이름을 바로 쓰는 단계는 만든 뒤에야 검증할 수 있다 — 막힌 이유에 그렇게 알린다
   const newNames = steps.filter(st => st.ok && st.kind.startsWith('add_')).map(st => st.data.name);

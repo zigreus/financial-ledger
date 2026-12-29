@@ -91,7 +91,11 @@ test('되돌리기 쉬운 설정은 바로 한다', async () => {
   expect(isMonthlyReportEnabled(db)).toBe(true);
 });
 
+// 질문은 가계부에 물어보기(I-082, AIEntry.ask.test.js)로 간다 — 허용하지 않은 기기는 예전처럼 조건으로 이 기기에서 찾는다
+const askOff = () => window.localStorage.setItem('ai_ask_access', JSON.stringify({ off: true }));
+
 test('조회는 결과를 이 화면에 보여 준다', async () => {
+  askOff();
   analyzeWithAI.mockResolvedValueOnce({
     actions: [{ type: 'tx_query', summary: '', target: T({ category: '식비' }), changes: C, setting: S() }], entries: [], reply: '',
   });
@@ -104,6 +108,7 @@ test('조회는 결과를 이 화면에 보여 준다', async () => {
 });
 
 test('조회는 AI가 쓴 답을 이 기기의 거래로 채워 말하듯 보여 준다 (I-077)', async () => {
+  askOff();
   analyzeWithAI.mockResolvedValueOnce({
     actions: [{
       type: 'tx_query', summary: '', target: T({ sub_category: '카페' }), changes: C, setting: S(), answer: '카페는 {count}번 갔어요. 마지막은 {last}이에요.',
@@ -126,7 +131,7 @@ test('AI가 지출이 아니라 질문으로 본 말은 되묻기 전에 AI 명�
     reply: '',
   });
   await render();
-  await submit('스타벅스 다녀온 횟수 알려 줘'); // 명령 낱말이 없어 말로 입력이 먼저 읽는다
+  await submit('스타벅스 다녀온 횟수'); // 명령 낱말이 없어 말로 입력이 먼저 읽는다
   expect(parseTextEntry).toHaveBeenCalledTimes(1);
   expect(analyzeWithAI).toHaveBeenCalledTimes(1);
   expect(container.querySelector('.cmd-answer').textContent).toBe('스타벅스는 1번 다녀왔어요.');

@@ -9,6 +9,7 @@ import initSqlJs from 'sql.js/dist/sql-asm.js';
 import * as M from '../../../services/dbManager';
 import { ReconnectRequiredError } from '../../../services/storage/provider';
 import { startGoogleLogin, rememberGoogleResult, clearGoogleNotice } from '../../../auth/googleAuth';
+import { allowAsk, askAccess } from '../../../services/askAccess';
 import App from '../App';
 import { preloadScreens } from '../screens';
 
@@ -145,4 +146,33 @@ test('Microsoft로 로그인했으면 예전처럼 OneDrive', async () => {
   await show();
   expect(shared.storage.accountKey).toBe('ms');
   expect(container.querySelector('.g-reconnect')).toBeNull();
+});
+
+test('AI가 기록을 찾아보게 허용한 것은 로그인한 계정의 것이고 로그아웃하면 지운다 (I-082)', async () => {
+  const ai = { provider: 'gemini' };
+  session(60 * 60 * 1000);
+  await show();
+  allowAsk(ai);
+  expect(askAccess(ai)).toBe('allowed');
+  expect(JSON.parse(window.localStorage.getItem('ai_ask_access')).account).toBe('google:g1');
+
+  // 로그아웃하지 않고 다른 계정으로 열면 앞사람의 허용은 없는 것
+  act(() => root.unmount());
+  window.localStorage.removeItem('ledger_google_session');
+  shared.msal = true;
+  root = createRoot(container);
+  await show();
+  expect(shared.storage.accountKey).toBe('ms');
+  expect(askAccess(ai)).toBe('ask');
+
+  allowAsk(ai);
+  expect(askAccess(ai)).toBe('allowed');
+  vi.stubGlobal('confirm', () => true);
+  try {
+    await act(async () => { container.querySelector('.btn-user').click(); });
+    expect(window.localStorage.getItem('ai_ask_access')).toBeNull();
+    expect(askAccess(ai)).toBe('ask');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

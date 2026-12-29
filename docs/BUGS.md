@@ -10,7 +10,7 @@
   - `상태`, `심각도`(치명/높음/중간/낮음), `영역`, `문제`, `원인`, `해결`, `파일`
 - **갱신:** 상태가 바뀌면 요약표와 상세 항목을 둘 다 고친다.
 
-다음 번호: B-108, I-082
+다음 번호: B-108, I-083
 
 ## 요약표
 
@@ -204,6 +204,7 @@
 | I-079 | ✅ | - | 화면 | 아이콘에만 고양이가 있고 앱 안의 기다림·빈 화면·오류 화면은 글뿐이라 밋밋함 |
 | I-080 | ✅ | - | 화면 | 앱을 열 때 뜨는 시작 화면과 로그인 화면이 옛 진한 파랑이라 새 고양이 아이콘과 따로 놈 |
 | I-081 | ✅ | - | 화면 | 왼쪽 위 오냥을 눌러 고양이 표정을 바꾸고 이 기기가 기억하게 함 |
+| I-082 | ✅ | - | AI | AI가 정해진 몇 가지 질문에만 답하고 비교·분석 같은 다른 질문에는 답하지 못함 |
 
 
 ## 상세
@@ -1844,3 +1845,12 @@
 - 원인: 머리글은 아이콘 파일 하나를 그대로 보였다.
 - 해결: 왼쪽 위 고양이나 이름을 누를 때마다 오! → 활짝 → 느긋 → 갸웃 → 걱정 순서로 바뀌고 이 기기(localStorage)에 남아 다시 열어도 그대로다. 공유받은 가계부가 있으면 이름은 가계부 바꾸기 그대로라 고양이만 누른다. AI 명령("오냥 표정 웃는 걸로")으로도 바꾸고 되돌린다. 홈 화면의 앱 아이콘은 휴대폰이 설치할 때 정해 앱이 바꿀 수 없어 오! 그대로다.
 - 파일: src/services/displayPrefs.js, src/components/Header/Header.js·Header.css, src/services/aiCommand.js, AGENTS.md, 테스트(Header.cat(새)·aiCommand)
+
+### I-082 AI가 정해진 몇 가지 질문에만 답하고 비교·분석 같은 다른 질문에는 답하지 못함
+- 상태: ✅ 해결 (2026-12-30)
+- 심각도: -
+- 영역: AI
+- 문제: AI 창에서 "몇 번 탔어?"처럼 한 조건의 건수·합계만 답할 수 있고, 지난달과 비교·줄일 곳·잔액·여행 경비처럼 다양하게 물으면 답하지 못했다(사용자 요청: 무엇을 물어도 답하게, AI에게 권한을 더 주기).
+- 원인: AI에게 거래·금액·잔액을 보내지 않기로 해, AI가 기록을 볼 수 없었고 조건 하나로 이 기기에서 세는 조회(tx_query)만 있었다.
+- 해결: 질문이면 AI가 필요한 기록을 스스로 찾아보고(읽기만 되는 임시 사본에서, 질문 하나에 AI를 6번까지 — 조회는 화면과 따로 도는 일꾼에서 돌아 화면이 멈추지 않고, 오래 걸리면 멈춘다) 답하고, 이어서 더 물을 수 있다. 지출·목표·예산·정기지출·계좌·일정·여행 지갑·정산·할인·연말정산 등을 앱과 같은 셈으로 미리 풀어 두어 앱 화면의 숫자와 맞고, 답의 숫자가 찾은 결과에 없으면 한 번 고쳐 쓰게 하고 그래도 없으면 알린다. 찾아본 기록은 접어서 보여 준다. 처음 물을 때 무엇을 어느 AI 회사에 보내는지 알리고 허용을 받으며(회사나 로그인 계정을 바꾸면 다시), 설정 › AI에서 끌 수 있고, 허용하지 않으면 예전처럼 이 기기에서만 찾아 답한다. 계좌번호와 계좌 메모는 보내지 않는다. 바꾸는 부탁이면 AI 명령으로 넘기고 이 기능은 가계부를 바꾸지 않는다. 이어 묻다가 "그거 지워 줘"라고 하면 AI가 풀어 쓴 부탁을 보여 주고 꼭 확인받는다.
+- 파일: src/services/askAI.js·askData.js·askCopy.js·askRunner.js·askWorker.js·askNumbers.js·askAccess.js(새), src/components/AIEntry/AskPanel.js·AskAccessInfo.js(새)·AIEntry.js·AIEntry.css·CommandPanel.js·AIAssistant.js·AISettingsForm.js, src/components/SettingsView/sections/AskAccessSetting.js(새)·AISection.js, src/services/aiCommand.js, src/components/App/App.js, public/privacy.html, AGENTS.md, .claude/skills/ai-command/SKILL.md, 테스트(askAI·askData·askRunner·AIEntry.ask(새)·aiCommand·AIEntry.command·App.google)
